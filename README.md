@@ -19,9 +19,9 @@ Node Alignment Panel · Turn scattered nodes into a clear workflow.
   <a href="#faq">FAQ</a>
 </p>
 
-### From clutter to clarity in 29 seconds
+### From clutter to clarity in 60 seconds
 
-https://github.com/user-attachments/assets/4bfa770b-f2d6-4bf3-a472-544ff1b8937c
+https://github.com/user-attachments/assets/20610b95-77e4-40ba-9898-cfa2cc74e120
 
 <details>
 <summary>See the before-and-after comparison</summary>

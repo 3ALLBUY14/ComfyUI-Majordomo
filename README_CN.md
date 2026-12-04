@@ -19,9 +19,9 @@
   <a href="#常见问题">问答</a>
 </p>
 
-### 29 秒，看节点从凌乱到有序
+### 60 秒，看节点从凌乱到有序
 
-https://github.com/user-attachments/assets/b787ec7f-3391-495d-9768-62686e12441a
+https://github.com/user-attachments/assets/9524cf47-ff28-4be4-8bc3-02ae5a13ee9f
 
 <details>
 <summary>查看整理前后对比</summary>
