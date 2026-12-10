@@ -1066,7 +1066,22 @@ function D0() {
     return { h, s: mx === 0 ? 0 : d / mx, v: mx };
   }
   function _openSvPicker(anchorEl, onPick, onCommit) {
+    if (window.HkColorPicker?.isOpen?.() && window.HkColorPicker.getAnchor?.() === anchorEl) {
+      _closeSvPicker();
+      return;
+    }
     _closeSvPicker();
+    const _pickerInitHex = p2((U == null ? void 0 : U.value) || "") || "#353535";
+    if (window.HkColorPicker && typeof window.HkColorPicker.open === "function") {
+      window.HkColorPicker.open({
+        anchorEl,
+        color: _pickerInitHex,
+        onChange: onPick,
+        onCommit,
+        onCancel: _2,
+      });
+      return;
+    }
     const pop = document.createElement("div");
     pop.className = "hk-sv-picker";
     const sz = 180, hb = 16, pad = 8;
@@ -1171,6 +1186,9 @@ function D0() {
     // otherwise the node stays painted and e2.active dangles, poisoning the
     // next preview's baseline (F5). No-op when no preview is active.
     _2();
+    if (window.HkColorPicker && typeof window.HkColorPicker.close === "function") {
+      window.HkColorPicker.close({ silent: true });
+    }
     if (_svPicker) { _svPicker.remove(); _svPicker = null; }
     document.removeEventListener("pointerdown", _svOutside, !0);
     document.removeEventListener("keydown", _svEsc, !0);
@@ -2960,4 +2978,6 @@ import("./snap.js").then(() => {
   const _si = document.getElementById("hk-snap-dist-input");
   if (_si && window.HkSnap && document.activeElement !== _si) _si.value = window.HkSnap.getSnapDist();
 }).catch(() => console.warn("[Node Alignment] snap module failed to load"));
+import("./color_picker.js").catch(() => console.warn("[Node Alignment] color_picker module failed to load"));
+import("./link_focus.js").catch(() => console.warn("[Node Alignment] link_focus module failed to load"));
 import("./group.js").catch(() => console.warn("[Node Alignment] group module failed to load"));

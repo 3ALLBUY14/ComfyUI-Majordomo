@@ -15,8 +15,8 @@ export const panelCSS = `
     --hk-text-dim: rgba(240, 247, 255, 0.4);
     --hk-top-offset: 48px;
     --hk-panel-max-height: calc(100vh - 96px);
-    --hk-panel-width: clamp(260px, 17vw, min(288px, calc(100vw - 24px)));
-    --hk-header-font-size: clamp(14px, 1.6vw, 16px);
+    --hk-panel-width: clamp(292px, 18vw, min(308px, calc(100vw - 24px)));
+    --hk-header-font-size: clamp(13px, 1.3vw, 15px);
     --hk-subtitle-font-size: clamp(9px, 1vw, 11px);
     --hk-radius-sm: 5px;
     --hk-radius-md: 8px;
@@ -810,7 +810,9 @@ export const panelCSS = `
 .hk-header-title {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
     font-size: var(--hk-header-font-size);
     font-weight: 600;
     margin: 0;
@@ -831,8 +833,9 @@ export const panelCSS = `
 .hk-header-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding-right: 3px;
+    gap: 5px;
+    flex-shrink: 0;
+    padding-right: 2px;
 }
 
 .hk-lang-toggle {
