@@ -4,10 +4,29 @@
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v1.0.4](#v104--2026-12-11) | 2026-12-11 | Colored link focus & dimming; native link style switcher; unified frosted color picker; group title font presets restored |
 | [v1.0.3](#v103--2026-10-24) | 2026-10-24 | Group mute/bypass buttons; right-click color copy/paste; snap toggle in panel header; drop position no longer pulled back to grid; subgraph support |
 | [v1.0.2](#v102--2026-10-01) | 2026-10-01 | New-frontend compatibility: alignment & undo reliable again; snap/group fixes; color panel fixes; Alt+U shortcut |
 | [v1.0.1](#v101--2026-09-12) | 2026-09-12 | Fix: save-color button label matched behavior; zh close-hint aligned; snap tooltip refreshes after language switch; removed unused locales/ |
 | [v1](#v1--2026-07-28) | 2026-07-28 | Initial release: alignment panel, 14 palettes, dual-track color, drag-to-snap, quick group, font slider |
+
+---
+
+## v1.0.4 — 2026-12-11
+
+### 🇬🇧 English
+
+- **🌈 Colored link focus (`Alt+L`)** — off by default with zero overhead when disabled. Selecting nodes or groups highlights each logical wire in a distinct high-contrast color (bypassing ComfyUI's all-white highlight) while dimming unrelated links and nodes; supports groups, subgraphs, Reroute pass-through, direction/depth filters, and optional **Click + Hover** peek.
+- **🧭 Side quick settings & native link styles** — click **▾** beside the header button or right-click the icon for a two-tab side popover (*Rules / Effects*) anchored outside the panel and synced to panel opacity; switch ComfyUI's built-in link render modes (*Spline / Straight / Linear / Hidden*), static arrows or flow animation, wire boost, hollow slot halos, peer-node frames, 4 color presets with per-swatch editing, and the bottom-right corner pill (*Always / When ON / Hide*).
+- **🎨 Unified frosted color picker** — shared SV + rainbow hue picker with HEX / RGB input switching and eyedropper support for both the main panel's custom colors and link-focus swatches, replacing the native browser color popup.
+- **🔤 Group title font presets restored** — group title resizing expands upward without shifting nodes; customizable **20 / 40 / 60 / 80 / 100** presets (right-click or **F2** to edit) and white default group titles restored.
+
+### 🇨🇳 中文
+
+- **🌈 连线彩色聚焦（`Alt+L`）** — 默认关闭、关闭时零渲染开销。选中节点或分组后，每条逻辑连线分配独立高对比彩色（彻底解决 ComfyUI 选中全白分不清走向的问题），无关连线与节点自动压暗；支持分组、子图、Reroute 穿透、方向/跳数过滤及「点击 + 悬停透视」。
+- **🧭 侧边快捷浮窗与系统连线样式切换** — 点击标题栏 `▾` 或右键图标在主面板外侧展开「规则 / 效果自定义」双标签浮窗（透明度与滑条质感同步主面板），支持一键切换 ComfyUI 原生连线样式（曲线 / 直角 / 直线 / 隐藏）、高对比多点箭头或流动动画、线宽加粗、镂空槽位光环、对端发光外框、4 套彩线预设与色块自定义，以及右下角快捷按钮三态显示（始终常驻 / 仅开启显示 / 隐藏）。
+- **🎨 一体化共享毛玻璃取色器** — 主面板自定义调色与连线聚焦彩线色块共用同一套毛玻璃 SV + 彩虹色相取色器，支持 HEX / RGB 切换与屏幕吸管，告别浏览器原生取色弹窗。
+- **🔤 分组字号预设恢复** — 组标题向上伸缩不移动组内节点，恢复 **20 / 40 / 60 / 80 / 100** 可自定义字号快捷按钮（右键或 **F2** 编辑）及默认白色标题。
 
 ---
 

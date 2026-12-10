@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "comfyui-majordomo"
-version = "1.0.3"
+version = "1.0.4"
 description = "A tool that organizes workflow nodes into clean, user-friendly layouts"
 authors = [
   {name = "3ALLBUY14", email = "60284675+3ALLBUY14@users.noreply.github.com"}
@@ -39,7 +39,7 @@ Documentation = "https://github.com/3ALLBUY14/ComfyUI-Majordomo/wiki"
 PublisherId = "allbuybuy"
 DisplayName = "Node Alignment Panel"
 Icon = "https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/icons/collapse.svg"
-Tags = ["alignment", "layout", "organization", "palette", "snap", "groups", "nodes"]
+Tags = ["alignment", "layout", "organization", "palette", "snap", "groups", "nodes", "links"]
 Repository = "https://github.com/3ALLBUY14/ComfyUI-Majordomo"
 includes = ["js"]
 
