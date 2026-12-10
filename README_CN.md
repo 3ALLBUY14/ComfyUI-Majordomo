@@ -100,6 +100,7 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 选中节点或分组，再点击色块。可直接使用预设调色板，也能自定义颜色、分别设置标题和正文颜色。
 
 - **先试色**：快捷颜色弹窗中，悬停色块预览，移开还原，点击才应用。
+- **统一取色**：点击预览块打开毛玻璃取色器，支持 HEX / RGB 切换与屏幕吸管。
 - **复用配色**：右键节点或分组，即可复制、粘贴或重置颜色。
 - **保存常用色**：喜欢的颜色可以保存，也能组合成自己的调色板。
 
@@ -108,6 +109,27 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/color-cn.gif" alt="为节点与分组应用配色的操作演示" width="840">
+</p>
+
+</details>
+
+### 连线彩色聚焦
+
+点标题栏连线按钮或按 **Alt + L** 开启（默认关闭）。选中节点或分组后，关联连线各自高亮为彩色，无关连线与节点自动压暗，一眼看清走向。
+
+- **灵活查线**：支持分组、子图与 Reroute 穿透，可按输入/输出方向与跳数过滤，也支持悬停透视。
+- **快捷设置**：点按钮旁的 **▾** 或右键图标展开侧边浮窗，切换方向箭头、流动动画与系统连线样式（曲线 / 直角 / 直线 / 隐藏）。
+- **效果自定义**：支持调节线宽、槽位光环、对端发光外框、压暗透明度，以及 4 套彩线预设与色块自定义。
+
+<details>
+<summary><strong>查看演示</strong> · 连线彩色聚焦与一体化取色器</summary>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/link-focus-cn.gif" alt="选中节点连线彩色聚焦、流动箭头、直角样式切换与侧边设置操作演示" width="840">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/link-focus-panel-cn.png" alt="主面板、连线聚焦效果自定义浮窗与一体化毛玻璃取色器并列展示" width="840">
 </p>
 
 </details>
@@ -131,9 +153,10 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 | <kbd>Alt</kbd> + <kbd>V</kbd> | 打开 / 关闭主面板 |
 | <kbd>Alt</kbd> + <kbd>S</kbd> | 开启 / 关闭拖拽吸附 |
 | 拖动时按住 <kbd>Shift</kbd> | 临时关闭插件吸附 |
+| <kbd>Alt</kbd> + <kbd>L</kbd> | 开启 / 关闭连线彩色聚焦 |
 | <kbd>Alt</kbd> + <kbd>U</kbd> | 撤销对齐、尺寸或排列操作 |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>U</kbd> | 重做对齐、尺寸或排列操作 |
-| <kbd>Esc</kbd> | 关闭主面板或快捷对齐弹窗 |
+| <kbd>Esc</kbd> | 逐层关闭取色器、连线设置浮窗、主面板或快捷对齐弹窗 |
 
 对齐撤销 / 重做快捷键需在主面板打开时使用。**颜色请用配色区的撤销 / 重做按钮**；Ctrl / Cmd + Z 仍用于 ComfyUI 自身的撤销。
 
@@ -167,7 +190,7 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 <details>
 <summary>颜色和设置会保存吗？</summary>
 
-常用颜色、自定义调色板、面板位置和透明度保存在当前浏览器中。更换浏览器或清除站点数据后需要重新设置。
+常用颜色、自定义调色板、连线彩色聚焦偏好、面板位置和透明度保存在当前浏览器 / ComfyUI 设置中。更换浏览器或清除站点数据后需要重新设置。
 
 节点和分组的配色会随工作流保存，修改后记得保存工作流。
 

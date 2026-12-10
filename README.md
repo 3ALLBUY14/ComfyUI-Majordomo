@@ -100,6 +100,7 @@ Give selected nodes the same width or height, or use “Shrink each to its minim
 Select nodes or groups, then click a swatch. Choose a preset palette or your own colors, with separate controls for title and body colors.
 
 - **Preview first**: hover over a swatch in the quick color popup. Moving away restores the original; clicking applies the color.
+- **Unified picker**: click the preview bar for a frosted SV + hue picker with HEX / RGB input and eyedropper.
 - **Reuse a color scheme**: right-click a node or group to copy, paste or reset its colors.
 - **Keep favorites**: save colors you like, or combine them into a custom palette.
 
@@ -108,6 +109,27 @@ Select nodes or groups, then click a swatch. Choose a preset palette or your own
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/color-en.gif" alt="Applying colors to nodes and groups" width="840">
+</p>
+
+</details>
+
+### Link color focus
+
+Click the link button in the panel header or press **Alt + L** to enable (off by default). Selected nodes or groups highlight each connected wire in a distinct color while dimming unrelated links and nodes.
+
+- **Trace clearly**: supports groups, subgraphs and Reroute pass-through, with direction/depth filters and optional hover peek.
+- **Quick settings**: click **▾** or right-click the icon for the side popover to switch arrows, flow animation and native link styles (Spline / Straight / Linear / Hidden).
+- **Custom look**: adjust wire boost, slot halos, peer-node frames, dimming opacity, and 4 color presets with per-swatch editing.
+
+<details>
+<summary><strong>Watch demo</strong> · Link color focus &amp; unified color picker</summary>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/link-focus-en.gif" alt="Colored link focus, animated flow arrows, Straight link routing and side settings demo" width="840">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/link-focus-panel-en.png" alt="Main panel, Link Color Focus effects popover and unified frosted color picker side by side" width="840">
 </p>
 
 </details>
@@ -131,9 +153,10 @@ Group titles have **20 / 40 / 60 / 80 / 100** font-size presets. Right-click or 
 | <kbd>Alt</kbd> + <kbd>V</kbd> | Open / close the main panel |
 | <kbd>Alt</kbd> + <kbd>S</kbd> | Toggle drag snapping |
 | Hold <kbd>Shift</kbd> while dragging | Temporarily disable the plugin's snapping |
+| <kbd>Alt</kbd> + <kbd>L</kbd> | Toggle link color focus |
 | <kbd>Alt</kbd> + <kbd>U</kbd> | Undo alignment, size or layout changes |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>U</kbd> | Redo alignment, size or layout changes |
-| <kbd>Esc</kbd> | Close the main panel or quick alignment popup |
+| <kbd>Esc</kbd> | Close the color picker, link focus popover, main panel or quick alignment popup layer by layer |
 
 Alignment undo / redo shortcuts work while the main panel is open. **Use the color section's undo / redo buttons for colors.** Ctrl / Cmd + Z continues to control ComfyUI's own undo.
 
@@ -167,7 +190,7 @@ Use the color section's undo button to undo a color change. To restore the theme
 <details>
 <summary>Are colors and settings saved?</summary>
 
-Saved colors, custom palettes, panel position and opacity are stored in the current browser. Switching browsers or clearing site data resets them.
+Saved colors, custom palettes, link focus preferences, panel position and opacity are stored in the current browser / ComfyUI settings. Switching browsers or clearing site data resets them.
 
 Node and group colors are saved with the workflow, so remember to save your workflow after making changes.
 
