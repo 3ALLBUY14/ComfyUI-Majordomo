@@ -4,11 +4,28 @@
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v1.0.5](#v105--2026-12-13) | 2026-12-13 | Fix: MaskEditor & modal overlays no longer fling selected nodes when snap is ON; event/rAF/shortcut isolation & CI checks |
 | [v1.0.4](#v104--2026-12-11) | 2026-12-11 | Colored link focus & dimming; native link style switcher; unified frosted color picker; group title font presets restored |
 | [v1.0.3](#v103--2026-10-24) | 2026-10-24 | Group mute/bypass buttons; right-click color copy/paste; snap toggle in panel header; drop position no longer pulled back to grid; subgraph support |
 | [v1.0.2](#v102--2026-10-01) | 2026-10-01 | New-frontend compatibility: alignment & undo reliable again; snap/group fixes; color panel fixes; Alt+U shortcut |
 | [v1.0.1](#v101--2026-09-12) | 2026-09-12 | Fix: save-color button label matched behavior; zh close-hint aligned; snap tooltip refreshes after language switch; removed unused locales/ |
 | [v1](#v1--2026-07-28) | 2026-07-28 | Initial release: alignment panel, 14 palettes, dual-track color, drag-to-snap, quick group, font slider |
+
+---
+
+## v1.0.5 — 2026-12-13
+
+### 🇬🇧 English
+
+- **🧲 Fixed MaskEditor & Layer-2 modal drags moving selected nodes (`js/snap.js`)** — painting masks in ComfyUI's native MaskEditor (or dragging inside modals, foreign canvases, DOM widgets, canvas number widgets, or plugin popovers) while drag-to-snap (`Alt+S`) is enabled no longer phantom-drags or teleports selected nodes on the background canvas. Added graph-surface start validation (with Shadow DOM `composedPath()` support) and removed the zero-movement `selected_nodes[0]` fallback.
+- **⏱️ Reliable drop cleanup, cancelable `rAF` & multi-pointer safety** — capture-phase `pointerup` + macrotask retirement ensures drag sessions and `snapToGrid` guards clean up reliably even when `LGraphCanvas` calls `stopPropagation()`; deduplicated cancelable `requestAnimationFrame` writes prevent stale frames from pulling nodes back after leaving snap range, changing multi-selection, pressing `Shift`, or `Ctrl`-dragging a group frame without its children; `WeakSet` prevents duplicate `snapToGrid` wrapping across subgraphs.
+- **⌨️ Modal-aware shortcuts & hover-peek isolation** — visible ComfyUI modals no longer have `Escape` swallowed or background `Alt+U / V / L / S` triggered underneath them (while ignoring hidden `display: none` `.comfy-modal` placeholders); pressing `Enter` on **Cancel** in mini-dialogs now cancels safely; Link Focus hover-peek no longer resurrects stale `graph_mouse` / `node_over` highlights behind modals.
+
+### 🇨🇳 中文
+
+- **🧲 修复遮罩编辑器等第二层弹窗涂抹导致底层选中节点乱飞（`js/snap.js`）** — 开启拖拽吸附（`Alt+S`）后，在原生 `MaskEditor` 遮罩弹窗、设置/管理器弹窗、3D/画板等非主画布 `<canvas>`、节点输入控件、画布原生数值条及插件侧边浮窗/取色器内涂抹或拖动滑条时，底层处于选中态的节点不再跟随鼠标位移乱跑。新增图表面正白名单（支持 `composedPath()`）并移除无真实位移时的 `selected_nodes[0]` 盲猜兜底。
+- **⏱️ 松手清理、可取消异步帧与多指/修饰键稳健性** — 捕获阶段 `pointerup` 配合宏任务收尾，彻底解决上游画布停止冒泡导致旧吸附会话与网格守卫残留的问题；单槽可取消 `requestAnimationFrame` 杜绝脱离吸附区、切换多选、按 `Shift` 旁路或按 `Ctrl` 仅拖组框时的残留帧回拉；子图切换不再重复包装 `snapToGrid`，多指针操作互不串扰。
+- **⌨️ 弹窗态快捷键与悬停透视隔离** — 外部可见弹窗打开时自动放行 `Escape` 并暂停后台 `Alt+U / V / L / S`（自动忽略前端常驻隐藏的 `.comfy-modal`）；迷你确认框在「取消」按钮上按回车安全关闭；连线聚焦「点击 + 悬停透视」在进入弹窗或移出窗口后不再通过旧 `graph_mouse` / `node_over` 复活底层高亮。
 
 ---
 

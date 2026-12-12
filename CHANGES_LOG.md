@@ -2,6 +2,21 @@
 
 ---
 
+## v1.0.5 — 2026-12-13
+
+### 修复
+
+- **🧲 修复遮罩编辑器等第二层弹窗操作导致底层选中节点错位乱飞（`js/snap.js`）**：
+  - **手势表面正白名单与跨层隔离**：新增手势起点锁与图表面校验（支持 `composedPath()` 穿透开放 Shadow DOM），仅允许从主画布、Vue / Nodes 2.0 节点或主图容器内发起吸附会话；在原生 `MaskEditor` 遮罩弹窗、设置/管理器弹窗、其他独立 `<canvas>`（3D 预览、小地图、画板等）、DOM 输入控件以及插件自身全部浮窗（连线聚焦浮窗、一体化取色器、迷你对话框）内涂抹或拖拽滑条时，整段手势直接锁定跳过，即使中途滑出弹窗边界也不会挪动底层节点。
+  - **移除无位移 `selected_nodes[0]` 盲猜兜底**：仅在 LiteGraph 显式标记拖拽节点或当前选中节点发生真实坐标位移（且尺寸未变）时才接管吸附，杜绝画布数值控件搓动（`node_widget`）或浮层交互误搬已对齐节点。
+  - **松手停止冒泡清理与可取消帧队列**：新增捕获阶段 `pointerup` / `pointercancel` + 宏任务收尾，解决上游 `LGraphCanvas` 松手 `stopPropagation()` 导致旧会话与网格吸附守卫残留的问题；异步 `requestAnimationFrame` 改为单槽去重且可随时撤销，消除松手、脱离吸附区、切换多选或按住 `Shift` / `Ctrl` 后的旧帧回拉；补齐多指针 `_activePointerId` 隔离、`WeakSet` 防子图重复包装 `snapToGrid`，以及 `Ctrl/Cmd` 拖组外框不误搬组内子节点。
+- **⌨️ 弹窗激活态下的快捷键与悬停透视隔离（`js/link_focus.js`、`js/color_picker.js`、`js/main.js`）**：
+  - 外部可见弹窗打开时自动放行 `Escape` 并暂停 `Alt+U / V / L / S` 全局热键（同时精确忽略前端常驻的 `display: none` 隐藏 `.comfy-modal`，不影响日常热键）；迷你确认框在焦点位于「取消」按钮时按 `Enter` 改为安全关闭。
+  - 连线彩色聚焦开启「点击 + 悬停透视」时，鼠标移入第二层弹窗或移出窗口后立即锁定 `hoverBlocked`，不再经由旧 `graph_mouse` / `node_over` 复活底层节点悬停高亮；取色器 `pointercancel` 与色块二次取消均精确回滚至最新已提交色。
+- **🧪 回归单测升级**：新增 `test/snap-check.mjs`（完整模拟捕获/停止冒泡/冒泡三阶段事件流与独立 `rAF`/定时器队列），补充 `test/link-focus-check.mjs` 弹窗与完整 `composedPath` 断言，并接入 GitHub Actions CI。
+
+---
+
 ## v1.0.4 — 2026-12-11
 
 ### 新增
