@@ -190,6 +190,7 @@ const state = {
   config: { ...DEFAULT_CONFIG },
   hoverClientPos: null,    // { x, y } live client cursor over canvas for hoverPeek
   hoverNodeId: null,       // cached hovered node id to avoid redundant redraws
+  hoverBlocked: false,     // true while cursor is outside graph or over a modal/UI
   toolbarWrap: null,
   toolbarBtn: null,
   toolbarCaret: null,
@@ -530,7 +531,7 @@ function getCursorGraphPos(canvas) {
 function collectHoverPeek(canvas, graph) {
   const nodes = new Set();
   const extraLinkIds = new Set();
-  if (!canvas || !graph) return { nodes, extraLinkIds };
+  if (!canvas || !graph || state.hoverBlocked) return { nodes, extraLinkIds };
 
   const gpos = getCursorGraphPos(canvas);
   if (gpos) {
@@ -2361,7 +2362,8 @@ function ensurePopover() {
       if (!window.HkColorPicker) return;
       pop.querySelectorAll(".hk-lf-swatch.editing").forEach((el) => el.classList.remove("editing"));
       btn.classList.add("editing");
-      const origConfigSnapshot = {
+      let committedHex = origHex;
+      let origConfigSnapshot = {
         palettePreset: state.config.palettePreset,
         customPalette: state.config.customPalette ? [...state.config.customPalette] : null,
       };
@@ -2383,6 +2385,11 @@ function ensurePopover() {
           nextPal[idx] = hex.toUpperCase();
           state.config = sanitizeConfig({ ...state.config, palettePreset: "custom", customPalette: nextPal });
           saveConfig();
+          committedHex = nextPal[idx];
+          origConfigSnapshot = {
+            palettePreset: state.config.palettePreset,
+            customPalette: state.config.customPalette ? [...state.config.customPalette] : null,
+          };
           const sw = pop.querySelector(`[data-swatch="${idx}"]`);
           if (sw) sw.style.background = nextPal[idx];
           pop.querySelectorAll('[data-k="palettePreset"]').forEach((b) => b.classList.remove("active"));
@@ -2391,7 +2398,7 @@ function ensurePopover() {
         onCancel: () => {
           state.config = sanitizeConfig({ ...state.config, ...origConfigSnapshot });
           const sw = pop.querySelector(`[data-swatch="${idx}"]`);
-          if (sw) sw.style.background = origHex;
+          if (sw) sw.style.background = committedHex;
           requestCanvasRedraw();
         },
         onClose: () => {
@@ -2677,10 +2684,40 @@ function mountToolbarButton() {
 
 // ── Keyboard & Hover-Peek pointer listeners ──────────────────────────────────
 
+const _LF_MODAL_SEL = 'dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask, .litecontextmenu, .litedialog';
+const _LF_UI_SEL = '.hk-wrapper, .hk-panel, .hk-lf-popover, .hk-cp-pop, .hk-lf-badge, .hk-mini-dialog, .hk-floating-btn, .hk-quick-color-popup, .hk-align-popup';
+
+function isVisibleModalEl(m) {
+  if (!m || m.closest?.(_LF_UI_SEL)) return false;
+  if (m.hidden || m.getAttribute?.("aria-hidden") === "true") return false;
+  if (m.style?.display === "none" || m.style?.visibility === "hidden") return false;
+  if (typeof window.getComputedStyle === "function") {
+    const cs = window.getComputedStyle(m);
+    if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
+  }
+  if (typeof m.getBoundingClientRect === "function") {
+    const r = m.getBoundingClientRect();
+    if (r && r.width === 0 && r.height === 0) return false;
+  }
+  return true;
+}
+
+function isExternalModalOpen(target) {
+  if (target?.closest?.(_LF_UI_SEL)) return false;
+  const hit = target?.closest?.(_LF_MODAL_SEL);
+  if (hit && isVisibleModalEl(hit)) return true;
+  const list = document.querySelectorAll?.('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask');
+  if (list) {
+    for (const m of list) if (isVisibleModalEl(m)) return true;
+  }
+  return false;
+}
+
 function clearHoverPeek() {
-  const hadHover = state.hoverNodeId != null || state.hoverClientPos != null;
+  const hadHover = state.hoverNodeId != null || state.hoverClientPos != null || !state.hoverBlocked;
   state.hoverClientPos = null;
   state.hoverNodeId = null;
+  state.hoverBlocked = true;
   if (hadHover && state.enabled && state.config.hoverPeek) {
     requestCanvasRedraw();
   }
@@ -2692,12 +2729,13 @@ document.addEventListener("keydown", (e) => {
 
   if (e.repeat) return;
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "l" || e.key === "L")) {
-    if (inText) return;
+    if (inText || isExternalModalOpen(el)) return;
     e.preventDefault();
     toggleEnabled(true);
     return;
   }
   if (e.key === "Escape" && state.popoverVisible && !window.HkColorPicker?.isOpen()) {
+    if (isExternalModalOpen(el)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     closePopover();
@@ -2710,17 +2748,34 @@ window.addEventListener("resize", () => {
 
 window.addEventListener("pointermove", (e) => {
   if (!state.enabled || !state.config.hoverPeek) return;
-  if (e.buttons) return; // skip while panning canvas, dragging nodes, or marquee-selecting
   const c = app.canvas;
   if (!c || !c.graph) return;
   // When a selection is locked, avoid needless hover hit-tests and redraws
   const sel = collectSelection(c, c.graph);
   if (sel.nodes.size > 0 || sel.extraLinkIds.size > 0) return;
-  const overUI = e.target?.closest?.(".hk-panel, .hk-lf-popover, .hk-cp-pop, .hk-lf-badge, .litecontextmenu");
-  if (overUI) {
-    if (state.hoverNodeId != null) clearHoverPeek();
+  const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
+  const hasDomCanvas = typeof c.canvas?.tagName === "string";
+  const container = c.canvas?.parentElement;
+  const validContainer = !!(container && container.tagName !== "BODY" && container.tagName !== "HTML" && typeof container.contains === "function");
+  let blocked = false;
+  let onGraph = !hasDomCanvas;
+  for (const node of path) {
+    if (!node || typeof node !== "object") continue;
+    const isElement = typeof node.tagName === "string";
+    if (isElement && node.tagName === "CANVAS" && c.canvas && node !== c.canvas && node !== c.bgcanvas) { blocked = true; break; }
+    if (node.closest?.(_LF_UI_SEL)) { blocked = true; break; }
+    const modal = node.closest?.(_LF_MODAL_SEL);
+    if (modal && isVisibleModalEl(modal)) { blocked = true; break; }
+    if (hasDomCanvas && isElement && (node === c.canvas || (c.bgcanvas && node === c.bgcanvas) || node.closest?.('[data-node-id], .lg-node, .vue-node') || (validContainer && container.contains(node)))) {
+      onGraph = true;
+    }
+  }
+  if (blocked || !onGraph) {
+    if (!state.hoverBlocked || state.hoverNodeId != null) clearHoverPeek();
     return;
   }
+  if (e.buttons) return; // skip while panning canvas, dragging nodes, or marquee-selecting
+  state.hoverBlocked = false;
   state.hoverClientPos = { x: e.clientX, y: e.clientY };
   const gpos = getCursorGraphPos(c);
   const hit = gpos ? hitTestNodeAtGraphPos(c.graph, gpos[0], gpos[1]) : null;

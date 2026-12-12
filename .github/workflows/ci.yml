@@ -30,5 +30,11 @@ jobs:
       - name: Python 编译检查
         run: python -m compileall -q -x '__pycache__' .
 
-      - name: 布局算法自检
-        run: node test/flow-layout-check.mjs
+      - name: 模块语法与回归自检
+        run: |
+          node --experimental-vm-modules -e "import fs from 'node:fs'; import vm from 'node:vm'; for (const f of fs.readdirSync('js').filter(x => x.endsWith('.js'))) { new vm.SourceTextModule(fs.readFileSync('js/' + f, 'utf8'), { identifier: f }); }"
+          node test/flow-layout-check.mjs
+          node test/snap-check.mjs
+          node test/link-focus-check.mjs
+          node test/color-picker-check.mjs
+          node test/group-font-check.mjs

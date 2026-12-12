@@ -42,32 +42,36 @@ const state = {
   _prevNodeStates: null,   // per-tick node position cache
   _prevGroupRects: null,   // per-tick group rect cache
   _gestureSizes: null,     // gesture-start node sizes (resize guard)
+  _gestureEligible: false, // true only when pointerdown started on graph surface
+  _activePointerId: null,  // pointerId owning the active gesture
+  _gestureSeq: 0,          // monotonic token invalidating stale timers/rAFs
+  _snappedThisDrag: false, // true only when an axis actually snapped
+  _snapGraph: null,        // graph instance owning the active snap session
   toolbarBtn: null,
   _panelCallbacks: [],     // panel snap-toggle state-change callbacks
-  _snapGuardFor: null,     // grid-snap guard: the graph instance already wrapped
 };
+
+const _guardedGraphs = new WeakSet();
 
 // ── Frontend grid-snap guard ─────────────────────────────────────────────────
 // 新版前端在拖动结束（LGraphCanvas._processDraggedItems → graph.snapToGrid）
 // 会把选中项吸回网格——pysssss.SnapToGrid（前端原生设置，很多用户常开）开启时，
 // 我们对齐好的坐标会在松手瞬间被拽回网格（实测 407.5,394 → 410,390）：引导线还
-// 指着对齐位、位置却飞了，表现为"吸附不稳"。包装 graph.snapToGrid：本插件的
-// 吸附会话进行中直接忽略网格吸附调用，会话结束（resetDrag 清 dragInfo）后原样
-// 放行——新增节点、载入工作流时的网格吸附不受影响。不采用 alwaysSnapToGrid
-// 标志开关：前端的 pointerup 处理 stopPropagation（且监听为元素级 capture），
-// 事件时序不可依赖，按会话状态判断是最稳的挂点。Shift 旁路不受影响：前端对
-// Shift 的语义本就是"松手吸附到网格"，旁路时我们已先一步 resetDrag、放行给前端。
+// 指着对齐位、位置却飞了，表现为"吸附不稳"。每个 graph 实例只包装一次，且仅在
+// 当前图确实生效了吸附修正时拦截松手网格吸附；未命中对齐线或按住 Shift 松手时原样放行。
 function ensureGridSnapGuard() {
-  // 子图时代：松手网格吸附跑在"当前所见图"上（canvas.graph），守卫必须包住它
   const g = (app.canvas && app.canvas.graph) || app.graph;
-  if (!g || !g._nodes || state._snapGuardFor === g) return;
-  if (typeof g.snapToGrid !== "function") return;
+  if (!g || !g._nodes) return;
+  state._snapGraph = g;
+  if (_guardedGraphs.has(g) || typeof g.snapToGrid !== "function") return;
   const orig = g.snapToGrid.bind(g);
   g.snapToGrid = function (...args) {
-    if (state.dragInfo || state.groupDrag) return false;
+    if (state._snapGraph === g && state._snappedThisDrag && (state.dragInfo || state.groupDrag)) {
+      return false;
+    }
     return orig(...args);
   };
-  state._snapGuardFor = g;
+  _guardedGraphs.add(g);
 }
 
 // ── Geometry utilities ───────────────────────────────────────────────────────
@@ -176,13 +180,47 @@ function extendGuideRange(axis, value, baseLo, baseHi, candidates, skipFn) {
 
 // ── Position application ─────────────────────────────────────────────────────
 
-// Works in both Legacy (direct mutation) and Vue / Nodes 2.0 (array replacement
-// in rAF wins over Vue's own cursor-driven write).
+// Works in Classic (array mutation), Modern Float64Array setter, and Vue / Nodes 2.0
+// (deduped cancelable rAF wins over Vue's same-frame reactive write without leaking
+// stale writes after pointerup / Shift bypass / cancel).
+const _pendingPosWrites = new Map();
+let _posRafId = 0;
+
+function cancelPendingPosWrites() {
+  if (_posRafId) {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_posRafId);
+    _posRafId = 0;
+  }
+  _pendingPosWrites.clear();
+}
+
+function queuePosWrite(item, x, y) {
+  item.pos[0] = x;
+  item.pos[1] = y;
+  item.pos = [x, y];
+  _pendingPosWrites.set(item, [x, y]);
+  if (_posRafId) return;
+  const seq = state._gestureSeq;
+  _posRafId = requestAnimationFrame(() => {
+    _posRafId = 0;
+    if (state._gestureSeq !== seq || (!state.dragInfo && !state.groupDrag)) {
+      _pendingPosWrites.clear();
+      return;
+    }
+    for (const [it, xy] of _pendingPosWrites) {
+      if (it && it.pos) it.pos = [xy[0], xy[1]];
+    }
+    _pendingPosWrites.clear();
+  });
+}
+
 function applyNodePos(node, x, y, snapActive) {
-  if (!snapActive) return;
-  node.pos[0] = x;
-  node.pos[1] = y;
-  requestAnimationFrame(() => { node.pos = [x, y]; });
+  if (!snapActive) {
+    _pendingPosWrites.delete(node);
+    return;
+  }
+  state._snappedThisDrag = true;
+  queuePosWrite(node, x, y);
 }
 
 // ── Group drag ───────────────────────────────────────────────────────────────
@@ -270,21 +308,30 @@ function handleGroupDrag(c, group, e) {
   // Size change → resize, not move → bail
   if (state.groupDrag && state.groupDrag.ref === group &&
       (Math.abs(gRect.w - state.groupDrag.w) > 0.01 || Math.abs(gRect.h - state.groupDrag.h) > 0.01)) {
+    cancelPendingPosWrites();
+    state._snappedThisDrag = false;
+    clearGuides();
     state.groupDrag = null; return;
   }
 
-  // Init session
-  if (!state.groupDrag || state.groupDrag.ref !== group) {
-    const contained = groupDragItems(c, group, gRect).map((item) => {
+  const moveChildren = !(e.ctrlKey || e.metaKey);
+
+  // Init session (or rebuild baseline if Ctrl/Cmd group-only modifier toggled)
+  if (!state.groupDrag || state.groupDrag.ref !== group || state.groupDrag.moveChildren !== moveChildren) {
+    cancelPendingPosWrites();
+    state._snappedThisDrag = false;
+    clearGuides();
+    const contained = moveChildren ? groupDragItems(c, group, gRect).map((item) => {
       // Origin via groupRect: nested groups carry _pos/_bounding, not plain pos
       const o = groupRect(item) || (arrLike(item?.pos, 2) ? { x: item.pos[0], y: item.pos[1] } : null);
       if (!o) return null;
       return { item, off: [o.x - gRect.x, o.y - gRect.y],
                isGroup: item._pos != null || item._bounding != null };
-    }).filter(Boolean);
+    }).filter(Boolean) : [];
     state.groupDrag = {
       ref: group, gx0: gRect.x, gy0: gRect.y, w: gRect.w, h: gRect.h,
       cursorX: e.clientX, cursorY: e.clientY,
+      moveChildren,
       contained, containedSet: new Set(contained.map((cn) => cn.item)),
       stickyX: null, stickyY: null,
     };
@@ -330,18 +377,24 @@ function handleGroupDrag(c, group, e) {
   const fy = bestY ? desiredY + bestY.delta : desiredY;
   const snapActive = !!(bestX || bestY);
 
-  setGroupPos(group, fx, fy);
-  for (const cn of di.contained) {
-    if (!snapActive) continue;
-    const nx = fx + cn.off[0], ny = fy + cn.off[1];
-    if (cn.isGroup) {
-      setGroupPos(cn.item, nx, ny);
+  if (snapActive) {
+    state._snappedThisDrag = true;
+    setGroupPos(group, fx, fy);
+    if (di.moveChildren) {
+      for (const cn of di.contained) {
+        const nx = fx + cn.off[0], ny = fy + cn.off[1];
+        if (cn.isGroup) {
+          setGroupPos(cn.item, nx, ny);
+        } else {
+          queuePosWrite(cn.item, nx, ny);
+        }
+      }
     } else {
-      // Element writes + rAF whole-array fallback (frontend view revert) stay
-      cn.item.pos[0] = nx;
-      cn.item.pos[1] = ny;
-      requestAnimationFrame(() => { cn.item.pos = [nx, ny]; });
+      cancelPendingPosWrites();
     }
+  } else {
+    state._snappedThisDrag = false;
+    cancelPendingPosWrites();
   }
 
   // Guides
@@ -365,69 +418,240 @@ function handleGroupDrag(c, group, e) {
 
 // ── Reset ────────────────────────────────────────────────────────────────────
 
-function resetDrag() {
-  state.dragInfo = null;
-  state.groupDrag = null;
+function snapshotNodeStates(c) {
+  if (!c?.graph?._nodes) { state._prevNodeStates = null; return; }
+  if (!state._prevNodeStates) state._prevNodeStates = new Map();
+  state._prevNodeStates.clear();
+  for (const n of c.graph._nodes) {
+    if (n && n.pos && n.size)
+      state._prevNodeStates.set(n, { x: n.pos[0], y: n.pos[1], w: n.size[0], h: n.size[1] });
+  }
+}
+
+function clearGuides() {
   if (state.activeGuides.length) {
     state.activeGuides = [];
     app.canvas?.setDirty?.(true, true);
   }
 }
 
+// Temporary mid-gesture suspension (e.g. Shift bypass): drops active snap
+// correction & pending rAFs while keeping live position caches so releasing
+// Shift resumes snapping immediately on the next move.
+function suspendSnap(c) {
+  cancelPendingPosWrites();
+  state.dragInfo = null;
+  state.groupDrag = null;
+  state._snappedThisDrag = false;
+  if (c) {
+    snapshotNodeStates(c);
+    refreshGroupCache(c);
+  }
+  clearGuides();
+}
+
+function resetDrag() {
+  cancelPendingPosWrites();
+  state.dragInfo = null;
+  state.groupDrag = null;
+  state._snappedThisDrag = false;
+  state._prevNodeStates = null;
+  state._prevGroupRects = null;
+  clearGuides();
+}
+
+function endGesture() {
+  state._gestureSeq++;
+  state._gestureEligible = false;
+  state._activePointerId = null;
+  state._gestureSizes = null;
+  state._snapGraph = null;
+  resetDrag();
+}
+
 // ── Pointer handlers ─────────────────────────────────────────────────────────
 
-// Returns true when the pointer is over any Node Alignment UI element.
-// Uses elementFromPoint for accurate hit-testing during active drags,
-// because e.target stays frozen at the pointerdown element during a drag.
-// While interacting with the panel / floating button / popups, snap alignment
-// is bypassed (same effect as holding Shift) to avoid conflicts.
 const _HK_UI_SELECTOR =
-  '.hk-wrapper, .hk-floating-btn, .hk-quick-color-popup, ' +
+  '.hk-wrapper, .hk-panel, .hk-floating-btn, .hk-quick-color-popup, ' +
   '.hk-align-popup, .hk-float-hint, .hk-align-btn-hint, .hk-dblclose-hint, ' +
-  '.hk-sv-picker, .hk-custom-toolbar';
-function isOverHKUI(e) {
-  // Fast path: check e.target (accurate at pointerdown)
-  const t = e.target;
-  if (t && typeof t.closest === 'function' && t.closest(_HK_UI_SELECTOR)) return true;
-  // During an active drag, e.target is frozen — use elementFromPoint instead
-  const el = document.elementFromPoint(e.clientX, e.clientY);
-  if (el && typeof el.closest === 'function' && el.closest(_HK_UI_SELECTOR)) return true;
+  '.hk-sv-picker, .hk-cp-pop, .hk-lf-popover, .hk-lf-badge, .hk-lf-toast, ' +
+  '.hk-mini-dialog, .hk-custom-toolbar';
+const _MODAL_SELECTOR =
+  'dialog, [role="dialog"], [aria-modal="true"], ' +
+  '.comfy-modal, .p-dialog, .p-dialog-mask, .p-drawer, .p-popover, .p-overlaypanel, ' +
+  '.litecontextmenu, .litedialog';
+// Keep <button> out of _WIDGET_SELECTOR: Vue Nodes 2.0 NodeHeader collapse button
+// only stops click/dblclick and allows pointerdown to bubble into node drag.
+const _WIDGET_SELECTOR =
+  '.dom-widget, input, textarea, select, [contenteditable="true"]';
+const _VUE_GRAPH_SELECTOR =
+  '[data-node-id], [data-group-id], .lg-node, .lg-group, .vue-node';
+
+function isForeignCanvas(el, c) {
+  return !!(el && el.tagName === 'CANVAS' && c?.canvas && el !== c.canvas && el !== c.bgcanvas);
+}
+
+function eventPathElements(e, pointEl) {
+  const out = [];
+  if (typeof e?.composedPath === 'function') {
+    for (const item of e.composedPath()) {
+      if (item && typeof item.tagName === 'string') out.push(item);
+    }
+  }
+  if (e?.target && typeof e.target.tagName === 'string' && !out.includes(e.target)) out.push(e.target);
+  if (pointEl && typeof pointEl.tagName === 'string' && !out.includes(pointEl)) out.push(pointEl);
+  return out;
+}
+
+function isVisibleExternalModalEl(m) {
+  if (!m || m.closest?.(_HK_UI_SELECTOR)) return false;
+  if (m.hidden || m.getAttribute?.('aria-hidden') === 'true') return false;
+  if (m.style?.display === 'none' || m.style?.visibility === 'hidden') return false;
+  if (typeof window.getComputedStyle === 'function') {
+    const cs = window.getComputedStyle(m);
+    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+  }
+  if (typeof m.getBoundingClientRect === 'function') {
+    const r = m.getBoundingClientRect();
+    if (r && r.width === 0 && r.height === 0) return false;
+  }
+  return true;
+}
+
+function hasOpenExternalModal(target) {
+  if (target?.closest?.(_HK_UI_SELECTOR)) return false;
+  const hit = target?.closest?.(_MODAL_SELECTOR);
+  if (hit && isVisibleExternalModalEl(hit)) return true;
+  const list = document.querySelectorAll?.('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask');
+  if (list) {
+    for (const m of list) if (isVisibleExternalModalEl(m)) return true;
+  }
+  return false;
+}
+
+function hasBlockingStartTarget(els, c) {
+  for (const el of els) {
+    if (isForeignCanvas(el, c)) return true;
+    if (typeof el.closest === 'function') {
+      if (el.closest(_HK_UI_SELECTOR) || el.closest(_WIDGET_SELECTOR)) return true;
+      const modal = el.closest(_MODAL_SELECTOR);
+      if (modal && isVisibleExternalModalEl(modal)) return true;
+      // Non-Vue HUD/overlay buttons inside #graph-canvas-container are UI controls,
+      // whereas Vue Nodes 2.0 NodeHeader buttons live inside _VUE_GRAPH_SELECTOR.
+      if (el.closest('button, [role="button"]') && !el.closest(_VUE_GRAPH_SELECTOR)) return true;
+    }
+  }
+  return false;
+}
+
+function isGraphSurfaceStart(els, c) {
+  if (!c) return false;
+  const container = c.canvas?.parentElement;
+  const validContainer = !!(
+    container &&
+    container.tagName !== 'BODY' &&
+    container.tagName !== 'HTML' &&
+    typeof container.contains === 'function'
+  );
+  for (const el of els) {
+    if (el === c.canvas || (c.bgcanvas && el === c.bgcanvas)) return true;
+    if (typeof el.closest === 'function' && el.closest(_VUE_GRAPH_SELECTOR)) return true;
+    if (validContainer && typeof el.tagName === 'string' && container.contains(el)) return true;
+  }
+  return false;
+}
+
+function isOverHKUI(e, c) {
+  const pointEl = typeof document.elementFromPoint === 'function'
+    ? document.elementFromPoint(e.clientX, e.clientY)
+    : null;
+  for (const el of eventPathElements(e, pointEl)) {
+    if (isForeignCanvas(el, c)) return true;
+    if (typeof el.closest === 'function') {
+      if (el.closest(_HK_UI_SELECTOR)) return true;
+      const modal = el.closest(_MODAL_SELECTOR);
+      if (modal && isVisibleExternalModalEl(modal)) return true;
+    }
+  }
   return false;
 }
 
 function onWindowPointerDown(e) {
-  if (!state.enabled || e.button !== 0) return;
-  if (isOverHKUI(e)) return;
+  // Secondary pointer must never steal or wipe the primary pointer's active gesture
+  if (state._gestureEligible && state._activePointerId != null && e.pointerId != null && e.pointerId !== state._activePointerId) {
+    return;
+  }
+  if (e.button !== 0) {
+    if (state._gestureEligible && (state.dragInfo || state.groupDrag)) suspendSnap(app.canvas);
+    return;
+  }
+  // Always retire any prior session first (upstream canvas pointerup calls
+  // stopPropagation, so bubble pointerup cannot be relied upon alone).
+  endGesture();
   const c = app.canvas;
-  if (!c?.graph?._nodes) return;
+  const pointEl = typeof document.elementFromPoint === 'function'
+    ? document.elementFromPoint(e.clientX, e.clientY)
+    : null;
+  const els = eventPathElements(e, pointEl);
+  if (!state.enabled || !c?.graph?._nodes || hasBlockingStartTarget(els, c) || !isGraphSurfaceStart(els, c)) {
+    return;
+  }
+  state._gestureEligible = true;
+  state._activePointerId = e.pointerId ?? null;
   ensureGridSnapGuard();
-  // Snapshot node sizes for resize guard (skip malformed nodes — A4).
-  // Ref-keyed: with duplicate ids an id-keyed map keeps only the last clone's
-  // size and the resize guard misjudges (A2)
   const sizes = new Map();
-  for (const n of c.graph._nodes) { if (n && n.pos && n.size) sizes.set(n, [n.size[0], n.size[1]]); }
+  for (const n of c.graph._nodes) {
+    if (n && n.pos && n.size) sizes.set(n, [n.size[0], n.size[1]]);
+  }
   state._gestureSizes = sizes;
-  // Baseline group rects
-  const grects = new Map();
-  for (const g of graphGroups(c)) { const r = groupRect(g); if (r) grects.set(g, r); }
-  state._prevGroupRects = grects;
+  snapshotNodeStates(c);
+  refreshGroupCache(c);
+}
+
+function onWindowPointerUpCapture(e) {
+  if (state._activePointerId != null && e.pointerId != null && e.pointerId !== state._activePointerId) return;
+  if (!state._gestureEligible && !state.dragInfo && !state.groupDrag) return;
+  // Holding Shift at release asks native frontend to snap to grid on drop
+  if (e.shiftKey) {
+    endGesture();
+    return;
+  }
+  // Keep dragInfo/groupDrag alive for the synchronous target/bubble phase so
+  // LGraphCanvas._processDraggedItems -> graph.snapToGrid() sees the guard even
+  // when LGraphCanvas calls e.stopPropagation(); retire immediately afterward.
+  const seq = state._gestureSeq;
+  cancelPendingPosWrites();
+  setTimeout(() => {
+    if (state._gestureSeq === seq) endGesture();
+  }, 0);
+}
+
+function onWindowPointerUpBubble(e) {
+  if (state._activePointerId != null && e.pointerId != null && e.pointerId !== state._activePointerId) return;
+  endGesture();
+}
+
+function onWindowPointerCancelCapture(e) {
+  if (state._activePointerId != null && e.pointerId != null && e.pointerId !== state._activePointerId) return;
+  endGesture();
 }
 
 function onWindowPointerMove(e) {
   try {
   if (!state.enabled) { resetDrag(); return; }
-  if (e.shiftKey) { resetDrag(); return; }       // Shift bypasses
-  if (!(e.buttons & 1)) { resetDrag(); return; }  // left button only
-  // Lower priority when dragging the Node Alignment floating quick button —
-  // prevents snap guides and float-btn drag from firing simultaneously.
-  if (window.__hkFloatingDrag) { resetDrag(); return; }
-  // Node Alignment UI (panel, popups, floating btn, SV picker) always takes
-  // highest priority — snap is bypassed whenever the pointer is over it.
-  if (isOverHKUI(e)) { resetDrag(); return; }
+  if (state._activePointerId != null && e.pointerId != null && e.pointerId !== state._activePointerId) return;
+  if (!(e.buttons & 1)) { endGesture(); return; } // left button released
+  if (!state._gestureEligible) { resetDrag(); return; }
   const c = app.canvas;
   if (!c) { resetDrag(); return; }
-  if (c.dragging_rectangle != null) { resetDrag(); return; }
-  if (c.dragging_canvas) { resetDrag(); return; }
+  // Chorded secondary button or Shift temporarily suspends snap while preserving caches
+  if ((e.buttons & ~1) || e.shiftKey) { suspendSnap(c); return; }
+  if (window.__hkFloatingDrag) { suspendSnap(c); return; }
+  if (isOverHKUI(e, c)) { suspendSnap(c); return; }
+  if (c.dragging_rectangle != null || c.dragging_canvas || c.node_widget || c.resizing_node) {
+    resetDrag();
+    return;
+  }
   // 连线拖拽（从输入/输出插槽拉线，含拖动已有连线端点）：此时没有任何节点在动，
   // 但下方 B6 的选择兜底会把选中节点当成"被拖节点"吸附挪走——表现为拉线定在
   // 原地、节点反而被挪动（输入/输出两个方向都报过）。新前端连线态走
@@ -448,10 +672,12 @@ function onWindowPointerMove(e) {
   }
 
   // ── Node drag ──
-  // Detect dragged node: active session → litegraph's actually-dragged node →
-  // real position change → selection (A10: selected_nodes[0] is key-order, not
-  // the node under the cursor — dragging a pinned selection mate must not
-  // ghost-move an innocent selected node)
+  // Detect dragged node ONLY from an active session, LiteGraph's explicit drag
+  // ref, or a real position change during this gesture. Never fall back to
+  // guessing selected_nodes[0] when nothing moved — otherwise any Layer-2 drag
+  // (e.g. painting a mask in MaskEditor, scrubbing a widget, or dragging a
+  // third-party overlay) while a node stays selected will phantom-drag and
+  // teleport that selected node across the workflow.
   let draggedNode = null;
   if (state.dragInfo?.node) {
     // Hold the node REFERENCE, never its id: duplicate ids are real (hand-edited
@@ -469,39 +695,24 @@ function onWindowPointerMove(e) {
     const _nd = c.node_dragged || c.dragging_node || null;
     if (_nd && _nd.pos && !_nd.flags?.pinned) draggedNode = _nd;
   }
-  // Real position change beats selection guessing: dragging a pinned node
-  // moves nothing at all, and the moved node may not be selected_nodes[0]
-  // (Keyed by node ref — with duplicate ids an id-keyed cache would keep only
-  // the last clone's state and misattribute the move, A2)
+  // Real position change (with unchanged size) on a selected node proves a node
+  // actually moved in both modern LiteGraph and Vue / Nodes 2.0 (ref-keyed — A2).
+  // Unselected nodes bumped by unrelated background callbacks are ignored.
   if (!draggedNode && state._prevNodeStates && c.graph?._nodes) {
+    const selSet = c.selected_nodes ? new Set(Object.values(c.selected_nodes)) : null;
     for (const n of c.graph._nodes) {
+      if (!n || !n.pos || !n.size || n.flags?.pinned) continue;
+      if (!(selSet?.has(n) || n.is_selected)) continue;
       const p = state._prevNodeStates.get(n);
-      if (p && (p.x !== n.pos[0] || p.y !== n.pos[1] || p.w !== n.size[0] || p.h !== n.size[1])) {
-        draggedNode = n; break;
-      }
-    }
-  }
-  if (!draggedNode) {
-    const sel = c.selected_nodes;
-    const keys = sel ? Object.keys(sel) : [];
-    if (keys.length >= 1) draggedNode = sel[keys[0]];
-    // B6: reaching this fallback means litegraph reported no dragged node AND
-    // nothing actually moved. If the selection also contains a pinned node,
-    // the user is most likely grabbing that pinned node (nothing can move) —
-    // never ghost-drag the smallest-id ordinary node instead.
-    if (draggedNode && !draggedNode.flags?.pinned) {
-      const _selVals = sel ? Object.values(sel) : [];
-      if (_selVals.some((s) => s && s.flags?.pinned)) { resetDrag(); return; }
+      if (!p) continue;
+      const moved = Math.abs(p.x - n.pos[0]) > 0.01 || Math.abs(p.y - n.pos[1]) > 0.01;
+      const resized = Math.abs(p.w - n.size[0]) > 0.01 || Math.abs(p.h - n.size[1]) > 0.01;
+      if (moved && !resized) { draggedNode = n; break; }
     }
   }
 
   // Refresh node cache for next tick (ref-keyed, see A2 note above)
-  if (c.graph?._nodes) {
-    if (!state._prevNodeStates) state._prevNodeStates = new Map();
-    state._prevNodeStates.clear();
-    for (const n of c.graph._nodes)
-      state._prevNodeStates.set(n, { x: n.pos[0], y: n.pos[1], w: n.size[0], h: n.size[1] });
-  }
+  snapshotNodeStates(c);
 
   if (!draggedNode) {
     if (state.activeGuides.length) { state.activeGuides = []; c.setDirty?.(true, true); }
@@ -537,8 +748,13 @@ function onWindowPointerMove(e) {
 
   // ── Multi-select drag ──
   if (multiNodes) {
-    const sessionMatches = state.dragInfo?.multiSelect && state.dragInfo.origNodes?.has(draggedNode);
+    const sessionMatches = state.dragInfo?.multiSelect &&
+      state.dragInfo.origNodes?.size === multiNodes.length &&
+      multiNodes.every((n) => state.dragInfo.origNodes.has(n));
     if (!sessionMatches) {
+      cancelPendingPosWrites();
+      state._snappedThisDrag = false;
+      clearGuides();
       const origPositions = new Map();
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const n of multiNodes) {
@@ -583,6 +799,10 @@ function onWindowPointerMove(e) {
     const finalDx = dxGraph + (bestX ? bestX.delta : 0);
     const finalDy = dyGraph + (bestY ? bestY.delta : 0);
     const snapActive = !!(bestX || bestY);
+    if (!snapActive) {
+      state._snappedThisDrag = false;
+      cancelPendingPosWrites();
+    }
     for (const n of di.origNodes) {
       const orig = di.origPositions.get(n);
       if (orig) applyNodePos(n, orig.x + finalDx, orig.y + finalDy, snapActive);
@@ -609,6 +829,9 @@ function onWindowPointerMove(e) {
   // Initialise a fresh session if none exists, or the existing one is
   // multi-select / belongs to a different node (ref compare — A2).
   if (!state.dragInfo || state.dragInfo.multiSelect || state.dragInfo.node !== draggedNode) {
+    cancelPendingPosWrites();
+    state._snappedThisDrag = false;
+    clearGuides();
     state.dragInfo = {
       node: draggedNode,
       posX: draggedNode.pos[0], posY: draggedNode.pos[1],
@@ -653,7 +876,12 @@ function onWindowPointerMove(e) {
 
   const fx = bestX ? desiredX + bestX.delta : desiredX;
   const fy = bestY ? desiredY + bestY.delta : desiredY;
-  applyNodePos(draggedNode, fx, fy, !!(bestX || bestY));
+  const snapActive = !!(bestX || bestY);
+  if (!snapActive) {
+    state._snappedThisDrag = false;
+    cancelPendingPosWrites();
+  }
+  applyNodePos(draggedNode, fx, fy, snapActive);
 
   const finalRect = { x: fx, y: fy - titleH, w, h: h + titleH };
   state.activeGuides = [];
@@ -836,6 +1064,7 @@ document.addEventListener("keydown", (e) => {
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "s" || e.key === "S")) {
     const el = e.target;
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+    if (hasOpenExternalModal(el)) return;
     e.preventDefault();
     toggleEnabled();
   }
@@ -879,8 +1108,16 @@ app.registerExtension({
     // Install hooks
     window.addEventListener("pointermove", onWindowPointerMove, false);
     window.addEventListener("pointerdown", onWindowPointerDown, true);
-    window.addEventListener("pointerup", resetDrag, false);
-    window.addEventListener("pointercancel", resetDrag, false);
+    window.addEventListener("pointerup", onWindowPointerUpCapture, true);
+    window.addEventListener("pointerup", onWindowPointerUpBubble, false);
+    window.addEventListener("pointercancel", onWindowPointerCancelCapture, true);
+    window.addEventListener("lostpointercapture", (e) => {
+      if (state._activePointerId != null && e.pointerId === state._activePointerId) {
+        if (!(e.buttons & 1)) endGesture();
+        else suspendSnap(app.canvas);
+      }
+    }, true);
+    window.addEventListener("blur", endGesture, false);
     installDrawHook();
     mountToolbarButton();
   },

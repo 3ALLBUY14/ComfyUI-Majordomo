@@ -651,7 +651,11 @@ function openPicker({ anchorEl, color, onChange, onCommit, onCancel, onClose } =
     draggingSv = false;
     syncAll(true);
   });
-  cv.addEventListener("pointercancel", () => { draggingSv = false; });
+  cv.addEventListener("pointercancel", () => {
+    if (!draggingSv) return;
+    draggingSv = false;
+    closePicker();
+  });
 
   // Hue slider drag
   hueRange.addEventListener("input", () => {
@@ -674,11 +678,37 @@ function openPicker({ anchorEl, color, onChange, onCommit, onCancel, onClose } =
     if (anchorEl && anchorEl.contains && anchorEl.contains(e.target)) return;
     closePicker();
   };
+  const isVisibleOtherModal = (m) => {
+    if (!m || pop.contains(m) || m.closest?.('.hk-wrapper, .hk-panel, .hk-lf-popover, .hk-cp-pop, .hk-mini-dialog')) return false;
+    if (m.hidden || m.getAttribute?.("aria-hidden") === "true") return false;
+    if (m.style?.display === "none" || m.style?.visibility === "hidden") return false;
+    if (typeof window.getComputedStyle === "function") {
+      const cs = window.getComputedStyle(m);
+      if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
+    }
+    if (typeof m.getBoundingClientRect === "function") {
+      const r = m.getBoundingClientRect();
+      if (r && r.width === 0 && r.height === 0) return false;
+    }
+    return true;
+  };
   const onKeydown = (e) => {
     if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopImmediatePropagation();
+      const t = e.target;
+      let inOtherModal = false;
+      if (!t || !pop.contains(t)) {
+        const hit = t?.closest?.('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask');
+        if (hit && isVisibleOtherModal(hit)) inOtherModal = true;
+        else {
+          const list = document.querySelectorAll?.('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask');
+          if (list) for (const m of list) if (isVisibleOtherModal(m)) { inOtherModal = true; break; }
+        }
+      }
       closePicker();
+      if (!inOtherModal) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
     }
   };
 

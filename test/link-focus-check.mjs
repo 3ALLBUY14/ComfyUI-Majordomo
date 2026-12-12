@@ -506,6 +506,49 @@ assert.equal(h.state.config.indicator, "arrow");
   c.drawFrontCanvas();
   assert.equal(c._renderCalls[1].alpha, 1, "移出节点后画布完全恢复原样");
 
+  // Move cursor onto a Layer-2 modal over node 1 (even while graph_mouse / node_over still point at node 1) -> must clear hover focus and not resurrect from graph_mouse/node_over
+  pointermoves[0]({ clientX: 50, clientY: 30, target: { closest: () => null } });
+  assert.equal(h.state.hoverNodeId, 1);
+  c.graph_mouse = [50, 30];
+  c.node_over = g.byId.get(1);
+  pointermoves[0]({
+    clientX: 50,
+    clientY: 30,
+    target: { tagName: "CANVAS", closest: (s) => (s.includes("p-dialog") ? {} : null) },
+  });
+  assert.equal(h.state.hoverNodeId, null, "移入第二层弹窗后应立即清除悬停节点");
+  c.ctx = createFakeCtx();
+  c._renderCalls = [];
+  c.drawFrontCanvas();
+  assert.equal(c._renderCalls[1].alpha, 1, "弹窗激活期间不得通过旧 graph_mouse 或 node_over 复活底层悬停高亮");
+  c.node_over = null;
+
+  // Real DOM canvas + parent container + full browser composedPath ending in [documentElement, document, window] must NOT throw TypeError on container.contains(window)
+  const fakeContainer = {
+    tagName: "DIV",
+    contains(el) {
+      if (!el || typeof el.tagName !== "string") {
+        throw new TypeError("Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'.");
+      }
+      return el === realCanvas;
+    },
+  };
+  const realCanvas = {
+    tagName: "CANVAS",
+    parentElement: fakeContainer,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }),
+    closest: () => null,
+  };
+  c.canvas = realCanvas;
+  pointermoves[0]({
+    clientX: 50,
+    clientY: 30,
+    buttons: 0,
+    target: realCanvas,
+    composedPath: () => [realCanvas, fakeContainer, { tagName: "HTML" }, {}, h.fakeWindow],
+  });
+  assert.equal(h.state.hoverNodeId, 1, "真实 DOM canvas 完整 composedPath（含 document/window）悬停不得抛 TypeError 且应正常命中节点");
+
   h.updateConfig({ hoverPeek: false });
 }
 

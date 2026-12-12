@@ -618,8 +618,18 @@ function D0() {
     };
     const onKey = (e) => {
       if (!wrap.isConnected) return;
-      if (e.key === "Enter") { e.preventDefault(); ok(); }
-      else if (e.key === "Escape") { e.preventDefault(); close(); }
+      const inSelf = wrap.contains(e.target) || (document.activeElement && wrap.contains(document.activeElement));
+      if (e.key === "Enter") {
+        if (!inSelf) return;
+        if (e.target === cancelBtn || document.activeElement === cancelBtn) { e.preventDefault(); close(); return; }
+        e.preventDefault();
+        ok();
+      }
+      else if (e.key === "Escape") {
+        if (!inSelf && _hasVisibleExternalModal(e.target)) return;
+        e.preventDefault();
+        close();
+      }
     };
     const onOutside = (e) => {
       if (!wrap.contains(e.target) && !(anchor && (e.target === anchor || anchor.contains(e.target)))) close();
@@ -1464,6 +1474,7 @@ function D0() {
     let t = !1, o = !1, a = !1, l = 0, c = 0, p = 0, d = 0, u = 0;
     const y = 4, x = (m) => {
       if (!o || !v) return;
+      if (m.buttons !== void 0 && !(m.buttons & 1)) { k(m); return; }
       const C = m.clientX - l, z = m.clientY - c;
       if (!t) {
         if (Math.abs(C) < y && Math.abs(z) < y)
@@ -1471,7 +1482,7 @@ function D0() {
         t = !0, a = !0, window.__hkFloatingDrag = !0, v.style.cursor = "grabbing", v.style.transition = "none", F && (window.clearTimeout(F), F = void 0), N.classList.remove("visible"), V(), Z.classList.remove("visible"), ze();
       }
       u || (u = requestAnimationFrame(() => {
-        if (u = 0, !v) return;
+        if (u = 0, !o || !t || !v) return;
         let P = p + (m.clientX - l), j = d + (m.clientY - c);
         const R = 48;
         P = Math.max(10, Math.min(P, window.innerWidth - R - 10)), j = Math.max(10, Math.min(j, window.innerHeight - R - 10)), v.style.left = P + "px", v.style.top = j + "px", v.style.right = "auto", v.style.bottom = "auto";
@@ -1873,6 +1884,7 @@ function D0() {
       l = E.left, c = E.top, T.style.cursor = "grabbing", n.preventDefault();
     }, u = (n) => {
       if (!t || !T) return;
+      if (n.buttons !== void 0 && !(n.buttons & 1)) { y(); return; }
       if (_pRAF) return;
       const h = n.clientX - o, E = n.clientY - a;
       let q = l + h, b = c + E;
@@ -2934,7 +2946,30 @@ function D0() {
     }
     requestAnimationFrame(_selFallback);
   }
+  function _isVisibleModal(m) {
+    if (!m || (m.closest && m.closest(".hk-wrapper, .hk-panel, .hk-lf-popover, .hk-cp-pop, .hk-mini-dialog"))) return !1;
+    if (m.hidden || (m.getAttribute && m.getAttribute("aria-hidden") === "true")) return !1;
+    if (m.style && (m.style.display === "none" || m.style.visibility === "hidden")) return !1;
+    if (typeof window.getComputedStyle == "function") {
+      const cs = window.getComputedStyle(m);
+      if (cs && (cs.display === "none" || cs.visibility === "hidden")) return !1;
+    }
+    if (typeof m.getBoundingClientRect == "function") {
+      const r = m.getBoundingClientRect();
+      if (r && r.width === 0 && r.height === 0) return !1;
+    }
+    return !0;
+  }
+  function _hasVisibleExternalModal(_t) {
+    if (_t && _t.closest && _t.closest(".hk-wrapper, .hk-mini-dialog")) return !1;
+    const hit = _t && _t.closest ? _t.closest('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask') : null;
+    if (hit && _isVisibleModal(hit)) return !0;
+    const list = document.querySelectorAll ? document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask') : null;
+    if (list) for (let k = 0; k < list.length; k++) if (_isVisibleModal(list[k])) return !0;
+    return !1;
+  }
   function w0(i) {
+    if (_hasVisibleExternalModal(i.target)) return;
     if (i.key === "Escape") {
       F2 && (i.preventDefault(), l0());
       return;
