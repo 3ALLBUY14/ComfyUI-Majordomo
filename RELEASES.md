@@ -4,12 +4,33 @@
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v1.0.6](#v106--2026-12-14) | 2026-12-14 | 12 high-contrast duotone palettes; frosted palette dropdown & JSON backup; even distribution & size-spacing guard; press-to-record shortcuts; 95% icon slimming & BFS cache; Registry auto-publish |
 | [v1.0.5](#v105--2026-12-13) | 2026-12-13 | Fix: MaskEditor & modal overlays no longer fling selected nodes when snap is ON; event/rAF/shortcut isolation & CI checks |
 | [v1.0.4](#v104--2026-12-11) | 2026-12-11 | Colored link focus & dimming; native link style switcher; unified frosted color picker; group title font presets restored |
 | [v1.0.3](#v103--2026-10-24) | 2026-10-24 | Group mute/bypass buttons; right-click color copy/paste; snap toggle in panel header; drop position no longer pulled back to grid; subgraph support |
 | [v1.0.2](#v102--2026-10-01) | 2026-10-01 | New-frontend compatibility: alignment & undo reliable again; snap/group fixes; color panel fixes; Alt+U shortcut |
 | [v1.0.1](#v101--2026-09-12) | 2026-09-12 | Fix: save-color button label matched behavior; zh close-hint aligned; snap tooltip refreshes after language switch; removed unused locales/ |
 | [v1](#v1--2026-07-28) | 2026-07-28 | Initial release: alignment panel, 14 palettes, dual-track color, drag-to-snap, quick group, font slider |
+
+---
+
+## v1.0.6 — 2026-12-14
+
+### 🇬🇧 English
+
+- **🎨 12 high-contrast duotone palettes (180 swatches) & wide random colors** — rebuilt preset palettes with 12 distinct themes (*Workflow Pro, Cyber Dark, Duotone Clash, Candy Macaron*, etc.), first-class `"#title|#body"` duotone persistence across Recent / Saved / Custom palettes, automatic dark slot labels on bright pastel nodes (`lum >= 0.56`), and wider aesthetic random rolls.
+- **🧊 Frosted dropdown, JSON config backup & Link Focus popover polish** — replaced native `<select>` with a frosted 5-dot preview dropdown featuring **Export / Import JSON** backup; unified ice-blue frosted toasts; refined Link Focus side popover (grouped cards, sliding toggle switch, pure-text tabs & native link styles, color-dot presets, theme-proof `↺` reset, dynamic hotkey badge); zero-TextNode `EN / 中` and `HEX / RGB` badges immune to browser/JS translators plus automatic locale detection.
+- **📐 Even distribution, zero-overlap sizing & Fit Group** — added 2D column-aware **Distribute Horizontally / Vertically**; unified all 6 size-adjustment previews & actions with automatic collision spacing (`>= Spacing`) so enlarged nodes never pile onto neighbors; restored `horizontal-flow` / `vertical-flow` preview boxes on modern LiteGraph prototype-getter `id` nodes; added **Fit group to nodes** (right-click group menu & align popup) with collapsed-node bounds support.
+- **⌨️ Press-key-to-record shortcuts (`Settings → ComfyUI-Majordomo`)** — all 5 shortcuts (`Alt+V`, `Alt+S`, `Alt+L`, `Alt+U`, `Alt+Shift+U`) now use click-and-press keycap recorders (`Esc` cancel, `Backspace` disable, `× / ↺` buttons, macOS Option-key support).
+- **⚡ Bug fixes, performance & Registry auto-publish** — fixed `💧` duotone color pick, `🧪` dual-track eyedropper, and right-edge float-hint overlap; shrunk `js/icons.js` by 95% (668 KB → 33 KB) and `icons/panel.svg` by 97%; replaced 60Hz idle `rAF` selection polling with 300ms timers; added `prepareFrame` topology cache for smooth Link Focus flow animations; extracted `js/shared.js`, pruned >14 MB of orphan/heavy docs with fresh bilingual covers & GIFs, and added `.github/workflows/publish.yml` for Comfy Registry auto-publishing.
+
+### 🇨🇳 中文
+
+- **🎨 12 套高反差双色调色板（180 色）与宽域随机配色** — 全面重制预设调色板（含工作流职能三阶、暗夜霓虹、撞色大师、糖果马卡龙等），原生打通 `#title|#body` 双色保存与复用，高亮浅彩节点自动切深色槽位文字，随机配色放宽至全明度区间。
+- **🧊 毛玻璃调色板菜单、JSON 备份与连线浮窗打磨** — 告别系统原生灰下拉框与双箭头，内置 5 色点预览与 **JSON 导出 / 导入配置**；全局 Toast 统一冰蓝毛玻璃质感；连线聚焦浮窗升级分组卡片、滑动开关、纯文本标签与线型切换及耐主题覆写重置按钮；自动跟随 ComfyUI / 浏览器语言并内置零 TextNode 防翻译插件护盾。
+- **📐 等距分布、尺寸调整防挤压堆叠与一键贴合分组** — 新增 2D 列感知**水平 / 垂直等距分布**；全部 6 项尺寸调整与预览统一收口，放大时自动维持设定间距不堆叠；修复新版 LiteGraph 原型 getter `id` 导致流式排列预览框消失的问题；新增**贴合组内节点**并兼容折叠节点尺寸。
+- **⌨️ 按键录制快捷键（`设置 → ComfyUI-Majordomo`）** — 全部 5 项快捷键升级为点击按下即录入的按键盒控件（`Esc` 取消、`Backspace` 禁用、带清除与恢复默认按钮）。
+- **⚡ 缺陷修复、极致瘦身与 Comfy Registry 自动发布** — 修复双色吸色、T/B 吸管双轨与浮动提示遮挡；`js/icons.js` 瘦身 95%（668 KB → 33 KB），移除 60Hz 空转轮询，为连线流动动画新增 `prepareFrame` 轻缓存；抽取 `js/shared.js`，清理 >14 MB 冗余旧图并重制 1280×620 实机双语封面与演示动图，接入 `.github/workflows/publish.yml` 自动推 Comfy Registry。
 
 ---
 
