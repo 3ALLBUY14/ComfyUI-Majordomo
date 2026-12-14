@@ -10,6 +10,10 @@ const src = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "..", "js", "color_picker.js"),
   "utf8"
 );
+const sharedSrc = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "..", "js", "shared.js"),
+  "utf8"
+).replace(/^export\s+/gm, "");
 
 function createHarness() {
   const fakeWindow = { innerWidth: 1920, innerHeight: 1080 };
@@ -35,9 +39,10 @@ function createHarness() {
     }),
   };
 
+  const body = src.replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "");
   const exported = new Function(
     "window", "document", "localStorage", "setTimeout",
-    src + "\nreturn { parseHex, rgbToHex, hexToRgb, hsvToRgb, rgbToHsv, hsvToHex, hexToHsv, clampByte, openPicker, closePicker };"
+    sharedSrc + "\n" + body + "\nreturn { parseHex, rgbToHex, hexToRgb, hsvToRgb, rgbToHsv, hsvToHex, hexToHsv, clampByte, openPicker, closePicker };"
   )(fakeWindow, fakeDocument, { getItem: () => "zh" }, () => 0);
 
   return { fakeWindow, ...exported };

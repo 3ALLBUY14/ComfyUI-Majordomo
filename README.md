@@ -8,7 +8,7 @@ Node Alignment Panel · Turn scattered nodes into a clear workflow.
 
 </div>
 
-![A clearer workflow: alignment, layout, colors and groups, with 14 layout tools, 14 palettes and English/Chinese support](https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/readme-cover-en.svg)
+![A clearer workflow: alignment, layout, colors and groups, with 16 layout tools, 12 high-contrast duotone palettes and English/Chinese support](https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/readme-cover-en.svg)
 
 <p align="center">
   <a href="https://github.com/3ALLBUY14/ComfyUI-Majordomo/blob/main/README_CN.md"><strong>CN 中文</strong></a> ·
@@ -74,7 +74,7 @@ You do not need to add a node to your workflow. Drag the floating button whereve
 
 ### Align and arrange
 
-Align node edges or centers in one click. Automatic layout follows node connections horizontally or vertically, with adjustable spacing.
+Align node edges or centers in one click, auto-arrange by connection flow with adjustable spacing, or **distribute evenly horizontally / vertically** while keeping outer nodes anchored (3+ nodes).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/alignment-en.gif" alt="Node alignment demonstration" width="840">
@@ -97,12 +97,12 @@ Give selected nodes the same width or height, or use “Shrink each to its minim
 
 ### Color your nodes
 
-Select nodes or groups, then click a swatch. Choose a preset palette or your own colors, with separate controls for title and body colors.
+Select nodes or groups, then click a swatch. Includes **12 high-contrast duotone preset palettes** (Workflow Pro, Cyber Dark, Duotone Clash, Candy Macaron, and more) plus separate title/body controls.
 
 - **Preview first**: hover over a swatch in the quick color popup. Moving away restores the original; clicking applies the color.
-- **Unified picker**: click the preview bar for a frosted SV + hue picker with HEX / RGB input and eyedropper.
+- **Unified picker**: click the preview bar for a frosted SV + hue picker with HEX / RGB input, screen eyedropper, and duotone node color pick.
 - **Reuse a color scheme**: right-click a node or group to copy, paste or reset its colors.
-- **Keep favorites**: save colors you like, or combine them into a custom palette.
+- **Save & backup**: turn saved colors into custom palettes, and use **Export / Import JSON** at the bottom of the palette dropdown to back up or share your setup.
 
 <details>
 <summary><strong>Watch demo</strong> · Node colors</summary>
@@ -138,9 +138,9 @@ Click the link button in the panel header or press **Alt + L** to enable (off by
 
 | Tool | How to use it |
 | --- | --- |
-| **Quick groups** | Select nodes and click “Create group” to wrap the selection. You can also adjust the group title size. |
+| **Quick groups & fit** | Select nodes and click “Create group” to wrap them. After rearranging nodes inside, right-click the group or click “Fit group” to tighten its bounds; title font size is also adjustable. |
 | **Mute / bypass a group** | Click a group title to select it, then choose “Mute group” or “Bypass group.” Click again to restore; pinned nodes are skipped. |
-| **Handy extras** | Switch languages or free VRAM and RAM from the header. Move the panel, adjust its opacity, and keep organizing inside subgraphs. |
+| **Handy extras** | Auto-detects ComfyUI / browser language with one-click switching; free VRAM and RAM from the header, adjust opacity, and keep organizing inside subgraphs. |
 
 Group titles have **20 / 40 / 60 / 80 / 100** font-size presets. Right-click or press **F2** to customize a preset; editing does not apply it immediately. Resizing expands the title upward without moving the nodes. Group titles use white text by default.
 
@@ -158,7 +158,7 @@ Group titles have **20 / 40 / 60 / 80 / 100** font-size presets. Right-click or 
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>U</kbd> | Redo alignment, size or layout changes |
 | <kbd>Esc</kbd> | Close the color picker, link focus popover, main panel or quick alignment popup layer by layer |
 
-Alignment undo / redo shortcuts work while the main panel is open. **Use the color section's undo / redo buttons for colors.** Ctrl / Cmd + Z continues to control ComfyUI's own undo.
+Alignment undo / redo shortcuts work while the main panel is open. **Use the color section's undo / redo buttons for colors.** Ctrl / Cmd + Z continues to control ComfyUI's own undo. All shortcuts above can be customized or cleared (disabled) under ComfyUI **Settings → ComfyUI-Majordomo → Shortcuts**.
 
 <br>
 
@@ -176,7 +176,7 @@ If an update still shows the old interface, try a hard refresh: **Ctrl + F5** on
 <details>
 <summary>Why are some buttons disabled?</summary>
 
-Most alignment, size matching and layout tools need at least 2 selected nodes. “Shrink each to its minimum size” works on a single node. To mute or bypass a group, click its title to select it first.
+Most alignment, size matching and flow tools need at least 2 selected nodes; “Distribute evenly” needs at least 3 nodes; “Shrink each to its minimum size” works on a single node. To mute, bypass or fit a group, click its title to select it first.
 
 </details>
 
@@ -190,7 +190,7 @@ Use the color section's undo button to undo a color change. To restore the theme
 <details>
 <summary>Are colors and settings saved?</summary>
 
-Saved colors, custom palettes, link focus preferences, panel position and opacity are stored in the current browser / ComfyUI settings. Switching browsers or clearing site data resets them.
+Saved colors, custom palettes, link focus preferences, panel position and opacity are stored in the current browser / ComfyUI settings. Use **Export / Import JSON** at the bottom of the palette dropdown to back up or transfer your configuration anytime.
 
 Node and group colors are saved with the workflow, so remember to save your workflow after making changes.
 

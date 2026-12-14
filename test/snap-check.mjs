@@ -10,6 +10,10 @@ const rawSrc = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "..", "js", "snap.js"),
   "utf8"
 );
+const sharedSrc = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "..", "js", "shared.js"),
+  "utf8"
+).replace(/^export\s+/gm, "");
 
 function makeEl(tagName = "DIV", { classes = [], attrs = {}, parent = null } = {}) {
   const classSet = new Set(classes);
@@ -192,9 +196,11 @@ function createHarness() {
   };
 
   const executable = rawSrc.replace(
-    /^\s*import\s*\{\s*app\s*\}\s*from\s*["'][^"']+["'];?\s*$/m,
+    /^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm,
     ""
   );
+
+  const sharedBundle = `const __hkShared = (() => {\n${sharedSrc}\nreturn { HK_UI_SELECTOR, detectLocale, isVisibleExternalModalEl, hasOpenExternalModal, matchShortcut, formatShortcut, createShortcutRecorderSettingType };\n})();\nconst { HK_UI_SELECTOR: _HK_UI_SELECTOR, detectLocale, isVisibleExternalModalEl: _sharedVisibleModalEl, hasOpenExternalModal: _sharedOpenExternalModal, matchShortcut, createShortcutRecorderSettingType } = __hkShared;\n`;
 
   const fn = new Function(
     "window",
@@ -204,7 +210,7 @@ function createHarness() {
     "requestAnimationFrame",
     "cancelAnimationFrame",
     "setTimeout",
-    executable + "\nreturn { state };"
+    sharedBundle + executable + "\nreturn { state };"
   );
   const { state } = fn(
     fakeWindow,
@@ -278,6 +284,7 @@ function createHarness() {
     graphContainer,
     graphCanvasEl,
     state,
+    docListeners,
     flushRaf,
     flushTimers,
     pendingRafCount: () => rafMap.size,
@@ -583,6 +590,32 @@ h.canvas.selected_nodes = { 1: loadImageNode };
 
   h.pointerUp(h.graphCanvasEl, 150, 225, { pointerId: 1 });
   h.flushTimers();
+}
+
+// ── 11) 自定义拖拽吸附快捷键（Hk.Shortcut.ToggleSnap & 置空禁用） ──
+{
+  const dispatchKey = (ev) => {
+    const e = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, repeat: false, target: h.graphCanvasEl, preventDefault() {}, ...ev };
+    for (const l of h.docListeners) {
+      if (l.type === "keydown") l.fn(e);
+    }
+  };
+  h.app.ui.settings.setSettingValue("Hk.Shortcut.ToggleSnap", "Ctrl+Shift+S");
+  const before = h.state.enabled;
+  dispatchKey({ altKey: true, key: "s" }); // old Alt+S should not fire
+  assert.equal(h.state.enabled, before, "改绑后旧默认键 Alt+S 不应再触发");
+  dispatchKey({ ctrlKey: true, shiftKey: true, key: "S" });
+  assert.equal(h.state.enabled, !before, "新快捷键 Ctrl+Shift+S 应切换拖拽吸附状态");
+
+  // Empty string disables shortcut
+  h.app.ui.settings.setSettingValue("Hk.Shortcut.ToggleSnap", "");
+  const after = h.state.enabled;
+  dispatchKey({ altKey: true, key: "s" });
+  dispatchKey({ ctrlKey: true, shiftKey: true, key: "S" });
+  assert.equal(h.state.enabled, after, "置空快捷键后应完全禁用");
+
+  // Restore default
+  h.app.ui.settings.setSettingValue("Hk.Shortcut.ToggleSnap", "Alt+S");
 }
 
 console.log("snap-check: all assertions passed.");

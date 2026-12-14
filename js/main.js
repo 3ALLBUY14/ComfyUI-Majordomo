@@ -1,10 +1,43 @@
 import { app as v0 } from "../../scripts/app.js";
-import { he, y0, k0, z0, A0, L0, E0, M0, S0, H0, F0, B0, N0, P0, _0 } from "./icons.js";
+import { he, y0, k0, z0, A0, L0, E0, M0, S0, H0, F0, B0, N0, P0, _0, DH0, DV0 } from "./icons.js";
 import { panelCSS } from "./panel_style.js";
+import { detectLocale, hasOpenExternalModal, matchShortcut, createShortcutRecorderSettingType } from "./shared.js";
 let U2 = null;
 const V0 = v0;
+const SETTING_SHORTCUT_PANEL = "Hk.Shortcut.TogglePanel";
+const SETTING_SHORTCUT_UNDO = "Hk.Shortcut.AlignUndo";
+const SETTING_SHORTCUT_REDO = "Hk.Shortcut.AlignRedo";
+const DEFAULT_SHORTCUT_PANEL = "Alt+V";
+const DEFAULT_SHORTCUT_UNDO = "Alt+U";
+const DEFAULT_SHORTCUT_REDO = "Alt+Shift+U";
 V0.registerExtension({
   name: "node-alignment-panel",
+  settings: [
+    {
+      id: SETTING_SHORTCUT_PANEL,
+      name: "Toggle Panel Shortcut / 打开/关闭面板快捷键",
+      category: ["ComfyUI-Majordomo", "Shortcuts", "TogglePanel"],
+      tooltip: "Click then press keys to rebind (Esc cancels, Backspace disables).",
+      type: createShortcutRecorderSettingType(DEFAULT_SHORTCUT_PANEL),
+      defaultValue: DEFAULT_SHORTCUT_PANEL
+    },
+    {
+      id: SETTING_SHORTCUT_UNDO,
+      name: "Undo Alignment Shortcut / 撤销对齐快捷键",
+      category: ["ComfyUI-Majordomo", "Shortcuts", "AlignUndo"],
+      tooltip: "Click then press keys to rebind (Esc cancels, Backspace disables).",
+      type: createShortcutRecorderSettingType(DEFAULT_SHORTCUT_UNDO),
+      defaultValue: DEFAULT_SHORTCUT_UNDO
+    },
+    {
+      id: SETTING_SHORTCUT_REDO,
+      name: "Redo Alignment Shortcut / 重做对齐快捷键",
+      category: ["ComfyUI-Majordomo", "Shortcuts", "AlignRedo"],
+      tooltip: "Click then press keys to rebind (Esc cancels, Backspace disables).",
+      type: createShortcutRecorderSettingType(DEFAULT_SHORTCUT_REDO),
+      defaultValue: DEFAULT_SHORTCUT_REDO
+    }
+  ],
   async setup() {
     try {
       D0();
@@ -12,7 +45,10 @@ V0.registerExtension({
     }
   },
   nodeCreated(T) {
-    T.constructor.comfyClass === "node-alignment-panel" && (T.setSize([200, 100]), T.title && (T.title = "🎯 Alignment Panel Active"));
+    if (T.constructor.comfyClass === "node-alignment-panel") {
+      T.setSize([200, 100]);
+      if (T.title) T.title = window.HkMenuBridge?.t ? window.HkMenuBridge.t("nodeActiveTitle") : "🎯 Alignment Panel Active";
+    }
   },
   // 右键菜单：颜色复制/粘贴/重置（新前端上下文菜单 API；旧前端不识别这两个
   // 属性、自动忽略）。取目标用前端自己的选中集，粘贴目标跨节点/组共享剪贴板。
@@ -76,6 +112,10 @@ function _groupColorMenuItems(canvas) {
     grp.color = null;
     V0.canvas?.setDirty?.(true, true), toast(T("colorResetDone"), "info");
   } });
+  items.push({ content: T("fitGroup"), callback: () => {
+    const fitted = window.HkGroups?.fitGroupToNodes ? window.HkGroups.fitGroupToNodes(grp) : 0;
+    toast(fitted > 0 ? T("groupFitted") : T("groupFitEmpty"), fitted > 0 ? "success" : "warning");
+  } });
   return items;
 }
 function D0() {
@@ -109,7 +149,7 @@ function D0() {
                   const _g = parseInt(_hex.substr(2, 2), 16) / 255;
                   const _b = parseInt(_hex.substr(4, 2), 16) / 255;
                   const _lum = 0.2126 * _r + 0.7152 * _g + 0.0722 * _b;
-                  if (_lum >= 0.85) _slotColor = "#000000";
+                  if (_lum >= 0.56) _slotColor = "#14171F";
                 }
               }
               const _orig = window.LiteGraph.NODE_TEXT_COLOR;
@@ -164,12 +204,13 @@ function D0() {
       title: "Node Alignment",
       basicAlignment: "Basic Alignment",
       sizeAdjustment: "Size Adjustment",
-      flowAlignment: "Flow Alignment",
+      flowAlignment: "Flow & Distribute",
       presetPalettes: "Preset palettes",
       custom: "Custom",
       recentColors: "Recent colors",
       selectToApply: "Select nodes or groups to apply color",
       needTwoNodes: "Please select at least 2 nodes to align",
+      needThreeNodes: "Please select at least 3 nodes to distribute",
       errorAlign: "Error during alignment",
       errorHFlow: "Error in horizontal flow alignment",
       errorVFlow: "Error in vertical flow alignment",
@@ -209,7 +250,7 @@ function D0() {
       noRedo: "Nothing to redo",
       pickColor: "Pick color from node",
       noNodeColor: "No color found on selected node",
-      savePalette: "Save 25 colors as palette",
+      savePalette: "Save saved colors as palette",
       paletteNamePrompt: "Enter palette name:",
       paletteSaved: "Palette saved",
       paletteDeleted: "Palette deleted",
@@ -233,8 +274,10 @@ function D0() {
       "align:height-min": "Match shortest height",
       "align:size-max": "Match largest size",
       "align:size-min": "Shrink each to its minimum size",
-      "align:horizontal-flow": "Distribute horizontally",
-      "align:vertical-flow": "Distribute vertically",
+      "align:horizontal-flow": "Horizontal flow",
+      "align:vertical-flow": "Vertical flow",
+      "align:distribute-h": "Distribute evenly horizontally",
+      "align:distribute-v": "Distribute evenly vertically",
       langLabel: "中",
       titleColor: "Title color",
       bodyColor: "Body color",
@@ -244,6 +287,10 @@ function D0() {
       noColorClip: "No color copied",
       groupSection: "Grouping",
       createGroup: "Create group",
+      fitGroup: "Fit group to nodes",
+      fitGroupShort: "Fit group",
+      groupFitted: "Group fitted to nodes",
+      groupFitEmpty: "No nodes inside group",
       groupCreated: "Group created",
       selectToGroup: "Select nodes to create group",
       groupFontSize: "Group font",
@@ -255,18 +302,32 @@ function D0() {
       showColorSetOf: "Show color set {a} of {o}",
       prevSavedColors: "Prev saved colors",
       nextSavedColors: "Next saved colors",
-      switchLanguage: "Switch language"
+      switchLanguage: "Switch language",
+      dualTLabel: "T",
+      dualBLabel: "B",
+      defaultPaletteName: "My Palette {n}",
+      customPaletteFallback: "Custom {n}",
+      paletteFallback: "Palette {n}",
+      defaultGroupTitle: "Group {n}",
+      panelRegionLabel: "Node Alignment tools",
+      nodeActiveTitle: "🎯 Alignment Panel Active",
+      exportConfig: "Export JSON",
+      importConfig: "Import JSON",
+      configExported: "Configuration exported",
+      configImported: "Configuration imported",
+      configImportInvalid: "Invalid configuration file"
     },
     zh: {
       title: "节点对齐",
       basicAlignment: "基础对齐",
       sizeAdjustment: "尺寸调整",
-      flowAlignment: "流式排列",
+      flowAlignment: "排列与分布",
       presetPalettes: "预设调色板",
       custom: "自定义",
       recentColors: "最近使用",
       selectToApply: "选择节点或分组以应用颜色",
       needTwoNodes: "请至少选择 2 个节点进行对齐",
+      needThreeNodes: "请至少选择 3 个节点进行等距分布",
       errorAlign: "对齐过程中出错",
       errorHFlow: "水平流式排列出错",
       errorVFlow: "垂直流式排列出错",
@@ -306,7 +367,7 @@ function D0() {
       noRedo: "没有可重做的操作",
       pickColor: "从节点取色",
       noNodeColor: "选中节点未找到颜色",
-      savePalette: "将最近保存的25个颜色保存为调色板",
+      savePalette: "将已保存颜色存为调色板",
       paletteNamePrompt: "输入调色板名称：",
       paletteSaved: "调色板已保存",
       paletteDeleted: "调色板已删除",
@@ -332,6 +393,8 @@ function D0() {
       "align:size-min": "各自收紧到最小尺寸",
       "align:horizontal-flow": "水平流式排列",
       "align:vertical-flow": "垂直流式排列",
+      "align:distribute-h": "水平等距分布",
+      "align:distribute-v": "垂直等距分布",
       langLabel: "EN",
       titleColor: "标题色",
       bodyColor: "正文色",
@@ -341,6 +404,10 @@ function D0() {
       noColorClip: "未复制颜色",
       groupSection: "分组",
       createGroup: "创建分组",
+      fitGroup: "贴合组内节点",
+      fitGroupShort: "贴合节点",
+      groupFitted: "分组已贴合节点",
+      groupFitEmpty: "选中分组内没有节点",
       groupCreated: "已创建分组",
       selectToGroup: "请选择节点以创建分组",
       groupFontSize: "组字体",
@@ -352,25 +419,38 @@ function D0() {
       showColorSetOf: "显示配色 第 {a} / {o} 组",
       prevSavedColors: "上一组保存的颜色",
       nextSavedColors: "下一组保存的颜色",
-      switchLanguage: "切换语言"
+      switchLanguage: "切换语言",
+      dualTLabel: "T",
+      dualBLabel: "B",
+      defaultPaletteName: "我的调色板 {n}",
+      customPaletteFallback: "自定义 {n}",
+      paletteFallback: "调色板 {n}",
+      defaultGroupTitle: "分组 {n}",
+      panelRegionLabel: "节点对齐工具面板",
+      nodeActiveTitle: "🎯 节点对齐面板已启用",
+      exportConfig: "导出配置",
+      importConfig: "导入配置",
+      configExported: "配置已导出",
+      configImported: "配置已导入",
+      configImportInvalid: "配置文件格式无效"
     }
   };
+  let _langManual = false;
+  function De() {
+    return detectLocale({ skipBridge: true, app: V0, onManual: () => { _langManual = true; } });
+  }
   function _(i) {
+    if (!_langManual) {
+      const auto = De();
+      if (auto !== x2) x2 = auto;
+    }
     return ue[x2][i] || ue.en[i] || i;
   }
-  // 顶层右键菜单函数（registerExtension 处）不在本闭包内，够不着 _/k2 —— 桥接
-  window.HkMenuBridge = { t: (k) => _(k), toast: (msg, ty) => k2(msg, ty) };
-  function De() {
-    var i;
-    try {
-      const t = (i = window.localStorage) == null ? void 0 : i.getItem("hk-lang");
-      if (t === "zh" || t === "en") return t;
-    } catch {
-    }
-    return "en";
-  }
+  // 顶层右键菜单函数（registerExtension 处）及子模块共享翻译、毛玻璃提示与当前语言
+  window.HkMenuBridge = { t: (k) => _(k), toast: (msg, ty) => k2(msg, ty), lang: () => (!_langManual ? (x2 = De()) : x2) };
   function Te(i) {
     var t;
+    _langManual = true;
     try {
       (t = window.localStorage) == null || t.setItem("hk-lang", i);
     } catch {
@@ -395,38 +475,37 @@ function D0() {
     } catch {
     }
   }
-  let _toastEl = null, _toastTimer = 0;
+  let _toastEl = null, _toastTimer = 0, _toastRemoveTimer = 0;
   function k2(i, t = "info") {
-    // 单例：新提示直接替换旧的并重置消失计时——快速连点（整组静音/Alt+U 空撤等）
-    // 不会在同一位置叠出多层
+    // 单例冰蓝毛玻璃提示：新提示直接替换旧提示，视觉与透明度同步主面板
     if (_toastEl) {
       clearTimeout(_toastTimer);
+      clearTimeout(_toastRemoveTimer);
       _toastEl.remove(), _toastEl = null;
     }
+    const kind = (t === "success" || t === "warning" || t === "error") ? t : "info";
     const o = document.createElement("div");
-    o.textContent = i, o.style.cssText = `
-            position: fixed;
-            top: 60px;
-            right: 10px;
-            background: ${t === "success" ? "#4CAF50" : t === "warning" ? "#FF9800" : t === "error" ? "#F44336" : "#2196F3"};
-            color: white;
-            padding: 12px 16px;
-            border-radius: 6px;
-            z-index: 1001;
-            font-size: 14px;
-            max-width: 300px;
-            word-wrap: break-word;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-            opacity: 0;
-            transform: translateX(20px);
-            transition: all 0.3s ease;
-        `, document.body.appendChild(o), _toastEl = o, _toastTimer = setTimeout(() => {
-      o.style.opacity = "1", o.style.transform = "translateX(0)";
-    }, 10), _toastTimer = setTimeout(() => {
-      o.style.opacity = "0", o.style.transform = "translateX(20px)", setTimeout(() => {
-        o.parentNode && o.parentNode.removeChild(o);
-      }, 300);
-    }, 3e3);
+    o.className = `hk-toast hk-toast-${kind} notranslate`;
+    o.translate = false;
+    o.setAttribute("translate", "no");
+    o.style.setProperty("--hk-toast-opacity", String(Math.min(0.96, Oe() + 0.08)));
+    const dot = document.createElement("span");
+    dot.className = "hk-toast-dot";
+    const txt = document.createElement("span");
+    txt.className = "hk-toast-text";
+    txt.textContent = i;
+    o.appendChild(dot), o.appendChild(txt);
+    document.body.appendChild(o), _toastEl = o;
+    requestAnimationFrame(() => {
+      o.classList.add("visible");
+    });
+    _toastTimer = setTimeout(() => {
+      o.classList.remove("visible");
+      _toastRemoveTimer = setTimeout(() => {
+        if (o.parentNode) o.parentNode.removeChild(o);
+        if (_toastEl === o) _toastEl = null;
+      }, 240);
+    }, 2600);
   }
   async function _freeVram() {
     try {
@@ -451,37 +530,88 @@ function D0() {
   }
   function Ie() {
     if (!H) return;
-    H.querySelectorAll("[data-i18n]").forEach((p) => {
-      const d = p.getAttribute("data-i18n");
-      d && (p.textContent = _(d));
-    }), H.querySelectorAll("[data-i18n-label]").forEach((p) => {
-      const d = p.getAttribute("data-i18n-label");
-      if (d) {
-        const lbl = _(d);
-        p.setAttribute("data-label", lbl), p.setAttribute("title", lbl), p.setAttribute("aria-label", lbl);
-      }
-    }), d2 && (d2.textContent = _("langLabel"));
+    const roots = [H, document.querySelector(".hk-align-popup")].filter(Boolean);
+    roots.forEach((root) => {
+      root.querySelectorAll("[data-i18n]").forEach((p) => {
+        const d = p.getAttribute("data-i18n");
+        d && (p.textContent = _(d));
+      });
+      root.querySelectorAll("[data-i18n-label]").forEach((p) => {
+        const d = p.getAttribute("data-i18n-label");
+        if (d) {
+          const lbl = _(d);
+          p.setAttribute("data-label", lbl), p.setAttribute("title", lbl), p.setAttribute("aria-label", lbl);
+        }
+      });
+    });
+    H.setAttribute("aria-label", _("panelRegionLabel"));
+    d2 && (d2.textContent = "", d2.setAttribute("data-lang-label", _("langLabel")));
+    const n = _paletteCount();
     const i = H.querySelector(".palette-index-display");
-    i && (i.textContent = `${o2 + 1}/${_paletteCount()}`);
+    i && (i.textContent = `${o2 + 1}/${n}`);
     const t = H.querySelector(".hk-palette-select");
     if (t) {
       t.setAttribute("aria-label", _("presetPalettes")), Array.from(t.options).forEach((p, d) => {
         p.textContent = `${d + 1}. ${N2(d)}`;
       }), t.value = String(o2);
     }
+    const selLbl = H.querySelector(".hk-palette-select-label");
+    if (selLbl) selLbl.textContent = `${o2 + 1}. ${N2(o2)}`;
+    const selBtn = H.querySelector(".hk-palette-select-btn");
+    if (selBtn) selBtn.setAttribute("aria-label", _("presetPalettes"));
+    const gridEl = H.querySelector(".hk-palette-grid");
+    if (gridEl && n) gridEl.setAttribute("aria-label", _("harmonyPaletteOf").replace("{a}", o2 + 1).replace("{o}", n));
+    const prevPalBtn = H.querySelector(".hk-palette-arrow-prev"), nextPalBtn = H.querySelector(".hk-palette-arrow-next");
+    if (n) {
+      const prevIdx = (o2 - 1 + n) % n, nextIdx = (o2 + 1) % n;
+      const prevLbl = _("showColorSetOf").replace("{a}", prevIdx + 1).replace("{o}", n);
+      const nextLbl = _("showColorSetOf").replace("{a}", nextIdx + 1).replace("{o}", n);
+      if (prevPalBtn) prevPalBtn.setAttribute("aria-label", prevLbl), prevPalBtn.title = prevLbl;
+      if (nextPalBtn) nextPalBtn.setAttribute("aria-label", nextLbl), nextPalBtn.title = nextLbl;
+    }
     H.querySelectorAll(".hk-palette-dot").forEach((p, d) => {
-      const u = N2(d);
-      p.setAttribute("aria-label", u || `Palette ${d + 1}`), p.title = u || `Palette ${d + 1}`;
-    }), K2 && K2(), je();
+      const u = N2(d) || _("paletteFallback").replace("{n}", d + 1);
+      p.setAttribute("aria-label", u), p.title = u;
+    });
+    H.querySelectorAll("button.hk-color-chip[data-color-hex]").forEach((chip) => {
+      const raw = chip.dataset.colorHex || "";
+      if (raw) {
+        const disp = raw.includes("|") ? raw.split("|").map((s) => s.toUpperCase()).join(" / ") : raw.toUpperCase();
+        const lbl = `${_("applyColor")} ${disp}`;
+        chip.setAttribute("aria-label", lbl), chip.title = lbl;
+      }
+    });
+    const qPop = document.querySelector(".hk-quick-color-popup");
+    if (qPop) {
+      qPop.querySelectorAll("button.hk-quick-chip[data-color-hex]").forEach((chip) => {
+        const raw = chip.dataset.colorHex || "";
+        if (raw) {
+          const disp = raw.includes("|") ? raw.split("|").map((s) => s.toUpperCase()).join(" / ") : raw.toUpperCase();
+          const lbl = `${_("applyColor")} ${disp}`;
+          chip.setAttribute("aria-label", lbl); chip.title = lbl;
+        }
+      });
+      const qMap = [[".hk-quick-random", "randomColor"], [".hk-quick-pick", "pickColor"], [".hk-quick-copy", "copyColor"], [".hk-quick-paste", "pasteColor"]];
+      qMap.forEach(([sel, key]) => {
+        const btn = qPop.querySelector(sel);
+        if (btn) { const lbl = _(key); btn.title = lbl; btn.setAttribute("aria-label", lbl); }
+      });
+    }
+    K2 && K2(), je();
     const o = H.querySelector(".hk-dblclose-hint") || document.querySelector(".hk-dblclose-hint");
     o && (o.textContent = _("dblclickClose"));
     const a = H.querySelector(".hk-opacity-slider");
     a && a.setAttribute("aria-label", _("opacity"));
     const l = H.querySelector(".hk-custom-preview");
-    l && (l.setAttribute("aria-label", _("custom")), l.title = _("custom"));
+    if (l) {
+      l.setAttribute("data-label", _("colorPreview"));
+      l.setAttribute("aria-label", _("custom"));
+      l.title = _("custom");
+    }
+    try { window.dispatchEvent(new CustomEvent("hk-lang-change", { detail: { lang: x2 } })); } catch {}
   }
   let A = [], L2 = [], J2 = [], o2 = 0;
-  const de = "hk-recent-colors", E2 = 9, Q2 = ["#353535", "#3f5159", "#593930", "#335533", "#333355", "#335555", "#553355", "#665533", "#000000"], fe = "hk-saved-colors", ee = 25;
+  const de = "hk-recent-colors", E2 = 9, Q2 = ["#295f94", "#26825a", "#963043", "#966523", "#5e3694", "#2b8076", "#317680", "#91465d", "#4a515e"], fe = "hk-saved-colors", ee = 25;
   let f2 = Qe(), M2 = null, C2 = t0(), w2 = null, U = null, c2 = null, D2 = !1;
   const T2 = /* @__PURE__ */ new WeakMap();
   // 新版 ComfyUI 前端把 node.pos/node.size 换成了 Float64Array 视图，
@@ -532,60 +662,116 @@ function D0() {
     { type: "size-max", icon: B0, label: "Match largest size", group: "size" },
     { type: "size-min", icon: N0, label: "Match smallest size", group: "size" }
   ], we = [
-    { type: "horizontal-flow", icon: P0, label: "Distribute horizontally", group: "flow" },
-    { type: "vertical-flow", icon: _0, label: "Distribute vertically", group: "flow" }
+    { type: "horizontal-flow", icon: P0, label: "Horizontal flow", group: "flow" },
+    { type: "vertical-flow", icon: _0, label: "Vertical flow", group: "flow" },
+    { type: "distribute-h", icon: DH0, label: "Distribute evenly horizontally", group: "flow" },
+    { type: "distribute-v", icon: DV0, label: "Distribute evenly vertically", group: "flow" }
   ];
   function I2(i, t) {
     const _tr = _("align:" + i);
     return _tr !== "align:" + i ? _tr : t;
   }
   const g2 = [
-    ["#ff6f61","#ff9a76","#ffc36a","#ffe29a","#ffd6d1","#ffa69e","#ff7b89","#ef5d60","#c03a53","#003f5c","#2f4b7c","#376996","#3f7cac","#49a3c7","#56cfe1","#72efdd","#80ffdb","#c0fdfb","#2a6041","#3b7d4f","#4f945c","#66ad71","#81c784","#a5d6a7","#dcedc8"],
-    ["#93b48b","#6d8b74","#150050","#3f0071","#610094","#7b2cbf","#c77dff","#ff61d2","#ff97c1","#ffcbf2","#ffe5f1","#f6d1c1","#f5b5c4","#e9a6c1","#d4a5e3","#b4a0e5","#9fc9eb","#a7d7c5","#d5e2b8","#f1e3a0","#3d0c02","#7f2b0a","#b3541e","#d89a54","#f2d0a9"],
-    ["#0d1b2a","#1b263b","#274060","#335c81","#406e8e","#4f83a1","#5f9bbf","#6faad1","#8fc0e6","#ff6f61","#ff9a76","#ffc36a","#ffe29a","#ffd6d1","#ffa69e","#ff7b89","#ef5d60","#c03a53","#003f5c","#2f4b7c","#376996","#3f7cac","#49a3c7","#56cfe1","#72efdd"],
-    ["#335c81","#406e8e","#4f83a1","#5f9bbf","#6faad1","#8fc0e6","#2b193d","#412271","#6a4c93","#9b5de5","#f15bb5","#f9a1bc","#feeafa","#ffd6e0","#ffe5f1","#711D9B","#38A44A","#7EDB3B","#E44CB1","#349BCF","#7575D8","#B51A34","#2BB995","#D29569","#B8AE3F"],
-    ["#DBB3B3","#CD7A7A","#C93636","#8F2924","#602620","#DDD0B1","#D0B577","#D0A02F","#95771E","#63551D","#B2DCC0","#78CF95","#36C967","#23904D","#20603B","#B4C1DA","#7C96CA","#3968C6","#26438C","#21305E","#D4B3DB","#BF7ACD","#B136C9","#82248F","#5B2060"],
-    ["#D3BDBB","#B29795","#996A66","#6F4A44","#53342D","#D3CFBB","#B3AE93","#9D9362","#726C41","#54522B","#BBD3C1","#95B29C","#659A72","#437050","#2D533A","#BBC7D3","#95A3B2","#677F98","#45576E","#2D3C53","#CDBBD3","#AB94B3","#8E639C","#674270","#4D2D53"],
-    ["#DCB1B9","#CF7786","#C9364E","#8F2430","#602024","#DED3B0","#D3BB74","#D0A82F","#957D1E","#63581D","#B2DCC3","#78CF9C","#36C973","#239056","#215E41","#B1D5DC","#77C1CF","#36B1C9","#24788F","#204F60","#D5B1DC","#C177CF","#B136C9","#82248F","#5B2060"],
-    ["#D8B6BE","#C68092","#BF4060","#8A283C","#5E212A","#DACDB4","#CBB17B","#C99836","#927221","#63531D","#B6D8CA","#80C6A9","#40BF8A","#288A66","#215E4B","#B7C2D7","#8298C4","#436BBC","#2B4588","#23305D","#CFB6D8","#B580C6","#9F40BF","#77288A","#55215E"],
-    ["#D8B9B6","#C8857E","#C2483D","#8A3528","#5E2C21","#D8CEB6","#C8B27E","#C69C39","#8D7326","#5F5221","#CBD5B9","#ABC284","#90BC43","#61862C","#425B25","#BBD3D3","#89BDBD","#4FB0B0","#347B7F","#295256","#D3C5BB","#B4A093","#9F7A60","#725840","#53402D"],
-    ["#B4DAD7","#7DCAC3","#3DC2B7","#288A87","#215D5E","#B4C4DA","#7C9DCA","#3D74C2","#284C8A","#21355E","#BAB4DA","#897CCA","#5139C6","#3C268C","#31205F","#DAB4BA","#CA7D89","#C63951","#8D2532","#5E2125","#B3DBB3","#7BCC7B","#3AC53A","#268D2B","#225E28"],
-    ["#BBC3D3","#959EB2","#6C7993","#4A5369","#2D3653","#C7C7C7","#A3A3A3","#808080","#595959","#404040","#D3C5BB","#B2A195","#967C69","#6B5847","#53402D","#E2D0AC","#D8B56E","#DA9E25","#9C7617","#685517","#B3CADB","#7AAACD","#368CC9","#245D8F","#213F5E"],
-    ["#CCD6B7","#AEC581","#94BC43","#64862C","#435B25","#B6D8CA","#80C6A9","#40BF8A","#2B8866","#235C4A","#D6C4B8","#C39E83","#B97646","#84562E","#5D4122","#D3D5B9","#BEC384","#B3BD42","#7B872B","#505926","#B9C5D5","#859EC2","#4576BA","#2F4E84","#263659"],
-    ["#DEAFCF","#D175B2","#CC3399","#912266","#611F44","#CFAFDE","#B375D1","#9933CC","#712291","#511F61","#B1DCDC","#77CFCF","#36C9C9","#24898F","#205960","#B0DEB0","#75D175","#32CD32","#219127","#1E6125","#E2D0AC","#D8B56E","#D79D28","#99751A","#66541A"],
-    ["#D4BEB9","#C19086","#B55C4A","#814231","#583428","#D5D3B9","#C3BE84","#BAB045","#85822D","#595A25","#C1D4BA","#95C086","#65B54A","#418231","#2F5828","#B9BBD5","#858AC2","#454FBA","#2F3284","#272659","#D1B8D6","#B983C3","#A842BD","#7B2D86","#57255B"]
+    // 1. 工作流职能 / Workflow Pro — Deep 22% / Vivid 39% / Airy Pastel 68%
+    [
+      "#3b82f6|#162a45", "#10b981|#123326", "#f43f5e|#3d1620", "#f59e0b|#3d2a12", "#a855f7|#2b1742",
+      "#2764a3", "#238a5e", "#9e2e44", "#a36d1e", "#60359c",
+      "#1d5b9e|#a8ccf0", "#167a50|#9ee0c2", "#a82442|#f2b0be", "#9c6314|#f5d493", "#5c2d9e|#ccb2f0"
+    ],
+    // 2. 暗夜霓虹 / Cyber Dark — 15 unique vivid neon headers over sleek dark obsidian bodies
+    [
+      "#00e5ff|#161c26", "#38bdf8|#171c26", "#3b82f6|#181c28", "#6366f1|#1a1c2a", "#a855f7|#1f1829",
+      "#ec4899|#261722", "#fb7185|#26181d", "#ef4444|#261718", "#f97316|#261c15", "#eab308|#242014",
+      "#84cc16|#1a2215", "#22c55e|#15231b", "#14b8a6|#142322", "#e2e8f0|#1d212b", "#94a3b8|#161920"
+    ],
+    // 3. 撞色大师 / Duotone Clash — 15 designer-curated high-contrast duotone pairs
+    [
+      "#facc15|#1a1c22", "#fb7185|#1b3556", "#4ade80|#2f1847", "#00e5ff|#4c1829", "#ff6b35|#1c252c",
+      "#fbbf24|#3b2063", "#2dd4bf|#4a251c", "#f43f5e|#33241e", "#fde047|#1e3052", "#fda4af|#1b3b2f",
+      "#312e81|#f3e8d2", "#be123c|#e2edf7", "#14532d|#f7c59f", "#6d28d9|#b5f2dc", "#d97706|#cbd5e1"
+    ],
+    // 4. 糖果马卡龙 / Candy Macaron — 15 true sweet high-lightness pastel macarons
+    [
+      "#d9467a|#fbcfe8", "#e05a7a|#fecdd3", "#e87058|#fed7aa", "#d9822b|#fde68a", "#c084fc|#e9d5ff",
+      "#16a370|#bbf7d0", "#0d9488|#99f6e4", "#0284c7|#bae6fd", "#3b82f6|#bfdbfe", "#6366f1|#c7d2fe",
+      "#c026d3|#f5d0fe", "#e11d48|#fda4af", "#65a30d|#d9f99d", "#0891b2|#a5f3fc", "#a16207|#f3e5ab"
+    ],
+    // 5. 全景彩虹 / Vivid Spectrum — 15 distinct pure hues spanning the entire wheel
+    [
+      "#b91c1c", "#c2410c", "#b45309", "#a16207", "#4d7c0f",
+      "#15803d", "#0f766e", "#0369a1", "#1d4ed8", "#4338ca",
+      "#6d28d9", "#a21caf", "#be185d", "#784421", "#3f4654"
+    ],
+    // 6. 奶油莫兰迪 / Morandi Cream — Deep smoked / classic muted / creamy oat & rose
+    [
+      "#9e6b73|#472f34", "#6f917c|#2c3d33", "#6a849e|#2b3847", "#9e856a|#42362a", "#857096|#372c40",
+      "#82535c", "#51705d", "#4c657d", "#7d6852", "#675478",
+      "#9c5d6b|#e8cfd4", "#4d735e|#cde0d4", "#466582|#cbd9e6", "#876e54|#e8dfd3", "#6d5780|#dcd2e6"
+    ],
+    // 7. 落日余晖 / Sunset Glow — Golden hour / twilight horizon / pastel afterglow
+    [
+      "#fde047|#9a3412", "#fb923c|#7c2d12", "#f97316|#5c2018", "#fb7185|#6b1d34", "#f43f5e|#4c1428",
+      "#f472b6|#4a1942", "#e879f9|#3b1854", "#c084fc|#2e1a5e", "#818cf8|#1e2252", "#38bdf8|#162847",
+      "#ea580c|#fed7aa", "#e11d48|#fecdd3", "#c026d3|#f5d0fe", "#4f46e5|#c7d2fe", "#0284c7|#bae6fd"
+    ],
+    // 8. 黑金商务 / Obsidian & Gold — Executive obsidian, gold, bronze & cool titanium
+    [
+      "#fcd34d|#17181c", "#eab308|#1d1c18", "#d97706|#211c17", "#b45309|#1c1816", "#e6b8a2|#21191a",
+      "#f8fafc|#1a1d24", "#cbd5e1|#232730", "#8bc3f3|#19202b", "#38bdf8|#18232e", "#34d399|#162420",
+      "#27272a|#d4d4d8", "#1e293b|#cbd5e1", "#78350f|#f5e6c8", "#334155|#e2e8f0", "#18181b|#94a3b8"
+    ],
+    // 9. 猫布奇诺 / Catppuccin — Mocha Dark / Frappé Mid / Latte Bright
+    [
+      "#f38ba8|#1e1e2e", "#cba6f7|#1e1e2e", "#89b4fa|#1e1e2e", "#94e2d5|#1e1e2e", "#fab387|#1e1e2e",
+      "#a8425e", "#6e4c9e", "#35649e", "#2b8278", "#9e5c35",
+      "#d20f39|#f5d5df", "#8839ef|#e6d6fb", "#1e66f5|#d3e2fc", "#179299|#caecee", "#fe640b|#fde1cc"
+    ],
+    // 10. 森林与海洋 / Forest & Ocean — Deep abyss / lush nature / seafoam & warm sand
+    [
+      "#34d399|#102b22", "#2dd4bf|#0f2b2b", "#38bdf8|#0f2538", "#60a5fa|#14223d", "#a3e635|#1c2b14",
+      "#247a46", "#1d7a6e", "#1d658a", "#2e548a", "#6e5536",
+      "#15803d|#bbf7d0", "#0f766e|#99f6e4", "#0369a1|#bae6fd", "#a16207|#f3e5c3", "#4d7c0f|#d9f99d"
+    ],
+    // 11. 复古胶片 / Retro Film — Film shadows / cinematic mid-tones / Portra highlights
+    [
+      "#e07a5f|#3b1f1c", "#f2cc8f|#382d1b", "#81b29a|#1d332a", "#6b9ac4|#1c2b3d", "#d4a373|#36271c",
+      "#9e3f2e", "#a87928", "#4d7552", "#2f6678", "#7d354f",
+      "#9a3412|#f2d2c2", "#854d0e|#f4e4bd", "#2d6a4f|#cce3d4", "#1d4e6b|#c9dce8", "#6b2737|#e8ccd2"
+    ],
+    // 12. 冰蓝科技 / Frost Tech — Signature ice-blue glass, glacier steel & polar mist
+    [
+      "#8bc3f3|#141923", "#b8d8f5|#171e2b", "#38bdf8|#121e2b", "#22d3ee|#112026", "#818cf8|#171a2e",
+      "#295f94", "#247299", "#2a7c8a", "#3a568c", "#475569",
+      "#1d5fa3|#cce4fb", "#0284c7|#bae6fd", "#0e7490|#cffafe", "#4338ca|#dbe4ff", "#334155|#e2e8f0"
+    ]
   ], ye = {
     en: [
-      "Original Warm",
-      "Original Mixed",
-      "Original Dark",
-      "Original Dream",
-      "Rainbow",
-      "Morandi Soft",
-      "Candy Bright",
-      "Midnight Dark",
-      "Warm Retro",
-      "Cool Tech",
-      "Minimal Mono",
-      "Forest Nature",
-      "Cyber Neon",
-      "Oil Painting"
+      "Workflow Pro",
+      "Cyber Dark",
+      "Duotone Clash",
+      "Candy Macaron",
+      "Vivid Spectrum",
+      "Morandi Cream",
+      "Sunset Glow",
+      "Obsidian & Gold",
+      "Catppuccin",
+      "Forest & Ocean",
+      "Retro Film",
+      "Frost Tech"
     ],
     zh: [
-      "原版暖色",
-      "原版混合",
-      "原版暗色",
-      "原版梦幻",
-      "标准彩虹",
-      "莫兰迪柔和",
-      "糖果亮色",
-      "深夜暗色",
-      "暖调复古",
-      "冷调科技",
-      "极简单色",
-      "森林自然",
-      "赛博霓虹",
-      "油画复古"
+      "工作流职能",
+      "暗夜霓虹",
+      "撞色大师",
+      "糖果马卡龙",
+      "全景彩虹",
+      "奶油莫兰迪",
+      "落日余晖",
+      "黑金商务",
+      "猫布奇诺",
+      "森林与海洋",
+      "复古胶片",
+      "冰蓝科技"
     ]
   };
   const _CUSTOM_PALETTE_KEY = "hk-custom-palettes";
@@ -599,8 +785,9 @@ function D0() {
     // 独占：先关掉已开的小对话框（避免叠加后一次 Enter 触发多个 onOk）
     document.querySelectorAll(".hk-mini-dialog").forEach((d) => d.remove());
     const wrap = document.createElement("div");
-    wrap.className = "hk-mini-dialog";
-    wrap.style.cssText = "position:fixed;z-index:10001;background:#1e1e22;border:1px solid #4a4a55;border-radius:8px;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.5);font-size:12px;color:#eee;width:236px";
+    wrap.className = "hk-mini-dialog notranslate";
+    wrap.translate = false;
+    wrap.setAttribute("translate", "no");
     const close = () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("pointerdown", onOutside, true);
@@ -635,27 +822,24 @@ function D0() {
       if (!wrap.contains(e.target) && !(anchor && (e.target === anchor || anchor.contains(e.target)))) close();
     };
     const msg = document.createElement("div");
+    msg.className = "hk-mini-dialog-msg";
     msg.textContent = message;
-    msg.style.marginBottom = needInput ? "8px" : "12px";
-    msg.style.lineHeight = "1.5";
     wrap.appendChild(msg);
     let input = null;
     if (needInput) {
       input = document.createElement("input");
       input.type = "text";
       input.value = defaultValue;
-      input.style.cssText = "width:100%;box-sizing:border-box;padding:4px 6px;border:1px solid #444;border-radius:4px;background:#222;color:#eee;font-size:12px;margin-bottom:10px";
+      input.className = "hk-mini-dialog-input";
       wrap.appendChild(input);
     }
     const row = document.createElement("div");
-    row.style.cssText = "display:flex;justify-content:flex-end;gap:8px";
+    row.className = "hk-mini-dialog-row";
     const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button", cancelBtn.textContent = _("cancel");
-    cancelBtn.style.cssText = "padding:3px 12px;border:1px solid #444;border-radius:4px;background:#222;color:#ccc;cursor:pointer;font-size:12px";
+    cancelBtn.type = "button", cancelBtn.className = "hk-mini-dialog-cancel", cancelBtn.textContent = _("cancel");
     cancelBtn.addEventListener("click", close);
     const okBtn = document.createElement("button");
-    okBtn.type = "button", okBtn.textContent = _("ok");
-    okBtn.style.cssText = "padding:3px 12px;border:none;border-radius:4px;background:#4a90d9;color:#fff;cursor:pointer;font-size:12px";
+    okBtn.type = "button", okBtn.className = "hk-mini-dialog-ok", okBtn.textContent = _("ok");
     okBtn.addEventListener("click", ok);
     row.appendChild(cancelBtn), row.appendChild(okBtn), wrap.appendChild(row);
     document.body.appendChild(wrap);
@@ -685,7 +869,7 @@ function D0() {
   function _loadCustomPalettes() {
     try {
       const t = localStorage.getItem(_CUSTOM_PALETTE_KEY);
-      if (t) { const o = JSON.parse(t); if (Array.isArray(o)) _customPalettes = o.filter(p => p && p.name && Array.isArray(p.colors)).map(p => ({ ...p, colors: p.colors.map(p2).filter(Boolean) })); }
+      if (t) { const o = JSON.parse(t); if (Array.isArray(o)) _customPalettes = o.filter(p => p && p.name && Array.isArray(p.colors)).map(p => ({ ...p, colors: p.colors.map(_normChipVal).filter(Boolean) })); }
     } catch {}
   }
   function _saveCustomPalettes() {
@@ -697,9 +881,8 @@ function D0() {
   function N2(i) {
     if (i < g2.length) return (ye[x2] || ye.en)[i] || "";
     const ci = i - g2.length;
-    return (_customPalettes[ci] && _customPalettes[ci].name) || `Custom ${ci + 1}`;
+    return (_customPalettes[ci] && _customPalettes[ci].name) || _("customPaletteFallback").replace("{n}", ci + 1);
   }
-  const ie = 4.5, We = "#AAAAAA";
   function Xe() {
     const i = "node-alignment-panel-styles";
     if (document.getElementById(i)) return;
@@ -768,6 +951,12 @@ function D0() {
       _gBtnEl.setAttribute("aria-label", _("createGroup"));
       const _gSpan = _gBtnEl.querySelector("span");
       if (_gSpan) _gSpan.textContent = _("createGroup");
+    }
+    const _fitBtnEl = document.querySelector(".hk-align-popup .hk-fit-group-btn");
+    if (_fitBtnEl) {
+      _fitBtnEl.setAttribute("aria-label", _("fitGroup"));
+      const _fSpan = _fitBtnEl.querySelector("span");
+      if (_fSpan) _fSpan.textContent = _("fitGroupShort");
     }
     const _fsLabEl = document.querySelector(".hk-align-popup .hk-grp-font-label");
     if (_fsLabEl) _fsLabEl.textContent = _("groupFontSize");
@@ -838,6 +1027,23 @@ function D0() {
     let t = i.trim();
     return t ? (t.startsWith("#") || (t = `#${t}`), /^#([0-9a-fA-F]{3})$/.test(t) && (t = `#${t[1]}${t[1]}${t[2]}${t[2]}${t[3]}${t[3]}`), /^#([0-9a-fA-F]{6})$/.test(t) ? t.toLowerCase() : null) : null;
   }
+  function _splitChipVal(i) {
+    if (Array.isArray(i) && i.length >= 2) {
+      const t = p2(i[0]), b = p2(i[1]);
+      return t && b ? { title: t, body: b } : null;
+    }
+    if (typeof i === "string" && i.includes("|")) {
+      const parts = i.split("|");
+      const t = p2(parts[0]), b = p2(parts[1]);
+      return t && b ? { title: t, body: b } : null;
+    }
+    return null;
+  }
+  function _normChipVal(i) {
+    const pair = _splitChipVal(i);
+    if (pair) return `${pair.title}|${pair.body}`;
+    return p2(i);
+  }
   function Je() {
     var o;
     const i = [], t = (o = window.LGraphCanvas) == null ? void 0 : o.node_colors;
@@ -858,7 +1064,7 @@ function D0() {
       if (t) {
         const o = JSON.parse(t);
         if (Array.isArray(o)) {
-          const a = o.map((l) => p2(l)).filter((l) => !!l);
+          const a = o.map((l) => _normChipVal(l)).filter((l) => !!l);
           if (a.length)
             return a.slice(0, E2);
         }
@@ -881,7 +1087,7 @@ function D0() {
       if (t) {
         const o = JSON.parse(t);
         if (Array.isArray(o)) {
-          const a = o.map((l) => p2(l)).filter((l) => !!l);
+          const a = o.map((l) => _normChipVal(l)).filter((l) => !!l);
           if (a.length)
             return a.slice(0, ee);
         }
@@ -898,21 +1104,6 @@ function D0() {
     }
   }
   let _savedPage = 0;
-  function _sortColorsByHue(colors) {
-    return colors.map(c => {
-      const hsl = re(c);
-      if (!hsl) return { hex: c, h: 0, s: 0, l: 0 };
-      return { hex: c, h: hsl.h, s: hsl.s, l: hsl.l };
-    }).sort((a, b) => {
-      const aGrey = a.s < 0.12, bGrey = b.s < 0.12;
-      if (aGrey && !bGrey) return 1;
-      if (!aGrey && bGrey) return -1;
-      if (aGrey && bGrey) return a.l - b.l;
-      const ba = Math.floor(a.h / 30), bb = Math.floor(b.h / 30);
-      if (ba !== bb) return ba - bb;
-      return a.l - b.l;
-    }).map(x => x.hex);
-  }
   function Me() {
     if (w2) {
       if (w2.replaceChildren(), !C2.length) {
@@ -932,8 +1123,9 @@ function D0() {
       });
     }
   }
+  let _activeChipToken = null;
   function r0(i) {
-    const t = p2(i);
+    const t = _normChipVal(i);
     t && (C2 = [t, ...C2.filter((o) => o !== t)], C2.length > ee && (C2.length = ee), i0(C2), Me());
   }
   function Se() {
@@ -943,9 +1135,9 @@ function D0() {
     }));
   }
   function He(i) {
-    const t = p2(i);
+    const t = _normChipVal(i);
     if (!t || !c2) return;
-    const o = v2(t);
+    const o = _splitChipVal(t) ? v2(t) : _previewOpt(t);
     c2.style.setProperty("--hk-custom-preview-color", o.bgcolor), c2.style.background = `linear-gradient(90deg,
             ${o.color} 0%,
             ${o.color} 33%,
@@ -955,11 +1147,15 @@ function D0() {
             ${o.groupcolor} 100%)`;
   }
   function Fe(i) {
-    const t = p2(i);
-    t && (U && (U.value = t.toUpperCase()), He(t));
+    const t = _normChipVal(i);
+    if (!t) return;
+    const pair = _splitChipVal(t);
+    _activeChipToken = pair ? t : null;
+    const dispHex = pair ? pair.body : t;
+    U && (U.value = dispHex.toUpperCase()), He(t);
   }
   function o0(i) {
-    const t = p2(i);
+    const t = _normChipVal(i);
     t && (f2 = [t, ...f2.filter((o) => o !== t)], f2.length > E2 && (f2.length = E2), e0(f2), Se(), Fe(t));
   }
   function Be(i) {
@@ -968,20 +1164,6 @@ function D0() {
       // the reverse order let _2() overwrite the just-committed color and
       // poisoned the undo baseline (A7, same order as the SV picker path)
       t && (_2(), oe(t, !0));
-  }
-  function a0(i) {
-    const t = P2(i), o = P2(We);
-    let a = Ee(t, o);
-    if (a >= ie) return i;
-    const l = re(i);
-    if (!l) return i;
-    const c = t > o ? -1 : 1;
-    let p = l.l, d = c > 0 ? 0.98 : 0.02, u = i, y = a;
-    for (let x = 0; x < 12; x++) {
-      const k = p + (d - p) * 0.5, N = Le(l.h, l.s, Math.max(0.02, Math.min(0.98, k))), X = P2(N), F = Ee(X, o);
-      F >= ie ? (u = N, y = F, c > 0 ? p = k : d = k) : c > 0 ? d = k : p = k;
-    }
-    return y >= ie ? u : i;
   }
   function Ne(i, t, o, a = 6) {
     let l = t, c = 0;
@@ -993,26 +1175,56 @@ function D0() {
     return l;
   }
   function v2(i) {
+    const _pair = _splitChipVal(i);
+    if (_pair) {
+      const _thsl = re(_pair.title), _bhsl = re(_pair.body);
+      let _gc = _pair.title;
+      if (_thsl && _thsl.s >= 0.14) _gc = Le(_thsl.h, Math.min(0.82, _thsl.s * 0.92), Math.max(0.32, Math.min(0.62, _thsl.l)));
+      else if (_bhsl) _gc = Le(_bhsl.h, _bhsl.s, Math.min(0.56, Math.max(0.28, _bhsl.l + 0.14)));
+      const _tc = P2(_pair.title) >= 0.34 ? "#000000" : "#FFFFFF";
+      return {
+        color: _pair.title,
+        bgcolor: _pair.body,
+        groupcolor: p2(_gc) || _pair.title,
+        textcolor: _tc
+      };
+    }
     i = typeof i === "string" ? i : "";
-    const o = i.startsWith("#") ? i : `#${i}`;
-    let a = o;
+    const a = p2(i) || "#295f94";
     const l = re(a);
-    let c;
+    let c, p;
     if (l) {
-      const _tgtL = l.l < 0.45 ? Math.min(0.92, l.l + 0.45) : Math.max(0.08, l.l - 0.45);
-      c = Le(l.h, l.s, _tgtL);
-    } else { c = Y2(a, -0.3); }
-    let p = Y2(a, 0.15);
-    p = Ne(a, p, 0.1);
-    const _cHsl = re(c);
-    const _tc = (_cHsl && _cHsl.l >= 0.5) ? "#000000" : "#FFFFFF";
+      if (l.l < 0.56) {
+        // Unified polarity: vivid high-saturation top header + comfortable colored body (L: 30%–42%)
+        const _tgtL = Math.min(0.68, Math.max(0.46, l.l + 0.20));
+        const _tgtS = l.s < 0.08 ? l.s : Math.min(0.88, l.s * 1.22 + 0.08);
+        c = Le(l.h, _tgtS, _tgtL);
+        p = Le(l.h, l.s < 0.08 ? l.s : Math.min(0.68, l.s * 1.08), Math.min(0.54, l.l + 0.12));
+      } else {
+        // Explicit bright custom body: deeper companion header
+        const _tgtL = Math.max(0.26, l.l - 0.18);
+        const _tgtS = l.s < 0.08 ? l.s : Math.min(0.82, l.s * 1.06);
+        c = Le(l.h, _tgtS, _tgtL);
+        p = Le(l.h, l.s, Math.max(0.22, l.l - 0.10));
+      }
+      p = Ne(a, p, 0.08);
+    } else {
+      c = "#4a89c7";
+      p = "#386fa6";
+    }
+    const _tc = P2(c) >= 0.34 ? "#000000" : "#FFFFFF";
     return {
-      // Never hand unwashed input back as colors (A5/B4)
-      color: p2(c) || "#353535",
-      bgcolor: p2(a) || "#353535",
-      groupcolor: p2(p) || "#353535",
+      color: p2(c) || "#4a89c7",
+      bgcolor: a,
+      groupcolor: p2(p) || "#386fa6",
       textcolor: _tc
     };
+  }
+  function _randomNiceHex() {
+    const h = Math.floor(Math.random() * 360);
+    const s = 0.18 + Math.random() * 0.64; // 18%–82%: Morandi soft to vivid
+    const l = 0.22 + Math.random() * 0.54; // 22%–76%: deep to bright pastel
+    return Le(h, s, l);
   }
   // ── Dual-track color option builder ──
   // When linked, behaves exactly like v2(hex).
@@ -1022,10 +1234,16 @@ function D0() {
     let _gc = bodyHex;
     if (_bhsl) { _gc = Le(_bhsl.h, _bhsl.s, Math.max(0.02, Math.min(0.98, _bhsl.l + 0.15))); }
     _gc = Ne(bodyHex, _gc, 0.1);
-    const _tc = (_thsl && _thsl.l >= 0.5) ? "#000000" : "#FFFFFF";
+    const _tc = (_thsl && _thsl.l >= 0.56) ? "#000000" : "#FFFFFF";
     return { color: titleHex, bgcolor: bodyHex, groupcolor: _gc, textcolor: _tc };
   }
+  function _previewOpt(hex) {
+    const t = p2(hex) || "#252830";
+    if (_dualLinked || !_titleHex || !_bodyHex) return v2(t);
+    return _dualMode === "T" ? _dualOpt(t, _bodyHex) : _dualOpt(_titleHex, t);
+  }
   function _buildOpt(hex) {
+    if (_splitChipVal(hex)) return v2(hex);
     if (_dualLinked || !_titleHex || !_bodyHex) return v2(hex);
     if (_dualMode === "T") { _titleHex = hex; return _dualOpt(_titleHex, _bodyHex); }
     _bodyHex = hex; return _dualOpt(_titleHex, _bodyHex);
@@ -1058,138 +1276,24 @@ function D0() {
       k2(_("groupCreated") + " \u2713", "success");
     } else k2(_("selectToGroup"), "warning");
   }
-  // ── SV + Hue picker ──
-  function _hsvToHex(h, s, v) {
-    const c = v * s, x = c * (1 - Math.abs(h / 60 % 2 - 1)), m = v - c;
-    let r = 0, g = 0, b = 0;
-    if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
-    else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
-    else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
-    return Ue((r + m) * 255, (g + m) * 255, (b + m) * 255);
-  }
-  function _hexToHsv(hex) {
-    const t = Ae(hex); if (!t) return { h: 0, s: 1, v: 1 };
-    const r = t.r / 255, g = t.g / 255, b = t.b / 255;
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-    let h = 0;
-    if (d !== 0) { if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4; h = Math.round(h * 60); if (h < 0) h += 360; }
-    return { h, s: mx === 0 ? 0 : d / mx, v: mx };
-  }
+  // ── Unified color picker bridge ──
   function _openSvPicker(anchorEl, onPick, onCommit) {
     if (window.HkColorPicker?.isOpen?.() && window.HkColorPicker.getAnchor?.() === anchorEl) {
       _closeSvPicker();
       return;
     }
     _closeSvPicker();
-    const _pickerInitHex = p2((U == null ? void 0 : U.value) || "") || "#353535";
+    const _pickerInitHex = (!(_dualLinked) && (_dualMode === "T" ? _titleHex : _bodyHex)) || p2((U == null ? void 0 : U.value) || "") || "#252830";
     if (window.HkColorPicker && typeof window.HkColorPicker.open === "function") {
       window.HkColorPicker.open({
         anchorEl,
         color: _pickerInitHex,
         onChange: onPick,
         onCommit,
-        onCancel: _2,
+        onCancel: () => { _2(); Fe(_pickerInitHex); },
       });
-      return;
     }
-    const pop = document.createElement("div");
-    pop.className = "hk-sv-picker";
-    const sz = 180, hb = 16, pad = 8;
-    const totalW = sz + hb + pad + pad, totalH = sz + pad * 2 + 28;
-    // Canvas: SV plane + hue bar
-    const cv = document.createElement("canvas");
-    cv.width = totalW; cv.height = totalH; cv.className = "hk-sv-canvas";
-    const ctx = cv.getContext("2d");
-    let curH = 0, curS = 1, curV = 1;
-    // Init from current color
-    const initHex = (U == null ? void 0 : U.value) || "#353535";
-    const initHsv = _hexToHsv(p2(initHex) || "#353535");
-    curH = initHsv.h; curS = initHsv.s; curV = initHsv.v;
-    function drawPicker() {
-      ctx.clearRect(0, 0, totalW, totalH);
-      // SV plane
-      const ox = pad, oy = pad;
-      // Draw hue background
-      ctx.fillStyle = _hsvToHex(curH, 1, 1);
-      ctx.fillRect(ox, oy, sz, sz);
-      // White gradient (left to right = saturation)
-      const sg = ctx.createLinearGradient(ox, 0, ox + sz, 0);
-      sg.addColorStop(0, "#ffffff"); sg.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = sg; ctx.fillRect(ox, oy, sz, sz);
-      // Black gradient (top to bottom = value)
-      const vg = ctx.createLinearGradient(0, oy, 0, oy + sz);
-      vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "#000000");
-      ctx.fillStyle = vg; ctx.fillRect(ox, oy, sz, sz);
-      // Hue bar
-      const hx = ox + sz + pad;
-      const hg = ctx.createLinearGradient(0, oy, 0, oy + sz);
-      for (let i = 0; i <= 6; i++) hg.addColorStop(i / 6, _hsvToHex(i * 60, 1, 1));
-      ctx.fillStyle = hg; ctx.fillRect(hx, oy, hb, sz);
-      // Hue indicator
-      const hy = oy + (curH / 360) * sz;
-      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
-      ctx.strokeRect(hx - 1, hy - 2, hb + 2, 4);
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
-      ctx.strokeRect(hx - 1, hy - 2, hb + 2, 4);
-      // SV indicator
-      const sx = ox + curS * sz, sy = oy + (1 - curV) * sz;
-      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.stroke();
-      // Hex display
-      const hex = _hsvToHex(curH, curS, curV);
-      ctx.fillStyle = "rgba(26,29,36,0.9)";
-      ctx.fillRect(pad, oy + sz + pad, totalW - pad * 2, 20);
-      ctx.fillStyle = "#8BC3F3"; ctx.font = "bold 12px monospace";
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(hex.toUpperCase(), totalW / 2, oy + sz + pad + 10);
-    }
-    let dragging = null;
-    function ptr(e) {
-      const rect = cv.getBoundingClientRect(), cx = e.clientX - rect.left, cy = e.clientY - rect.top;
-      if (dragging === "sv") {
-        curS = Math.max(0, Math.min(1, (cx - pad) / sz));
-        curV = Math.max(0, Math.min(1, 1 - (cy - pad) / sz));
-      } else if (dragging === "hue") {
-        curH = Math.max(0, Math.min(360, ((cy - pad) / sz) * 360));
-      }
-      const hex = _hsvToHex(curH, curS, curV);
-      drawPicker();
-      onPick(hex);
-    }
-    cv.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      const rect = cv.getBoundingClientRect(), cx = e.clientX - rect.left, cy = e.clientY - rect.top;
-      if (cx >= pad && cx <= pad + sz && cy >= pad && cy <= pad + sz) dragging = "sv";
-      else if (cx >= pad + sz + pad && cx <= pad + sz + pad + hb && cy >= pad && cy <= pad + sz) dragging = "hue";
-      if (dragging) { cv.setPointerCapture(e.pointerId); ptr(e); }
-    });
-    cv.addEventListener("pointermove", (e) => { if (dragging) ptr(e); });
-    cv.addEventListener("pointerup", (e) => {
-      if (dragging) { const hex = _hsvToHex(curH, curS, curV); onCommit ? onCommit(hex) : null; dragging = null; }
-    });
-    cv.addEventListener("pointercancel", () => { dragging = null; _closeSvPicker(); });
-    pop.appendChild(cv);
-    // Position
-    const ar = anchorEl.getBoundingClientRect();
-    let px = ar.left, py = ar.bottom + 6;
-    if (px + totalW > window.innerWidth - 10) px = window.innerWidth - totalW - 10;
-    if (py + totalH > window.innerHeight - 10) py = ar.top - totalH - 6;
-    pop.style.left = px + "px"; pop.style.top = py + "px";
-    document.body.appendChild(pop);
-    _svPicker = pop;
-    drawPicker();
-    // Close on outside click / Escape
-    setTimeout(() => {
-      document.addEventListener("pointerdown", _svOutside, !0);
-      document.addEventListener("keydown", _svEsc, !0);
-    }, 0);
   }
-  function _svOutside(e) {
-    if (_svPicker && !_svPicker.contains(e.target)) _closeSvPicker();
-  }
-  function _svEsc(e) { if (e.key === "Escape") _closeSvPicker(); }
   function _closeSvPicker() {
     // Any close is a CANCEL for the in-flight preview: restore the pre-preview
     // colors first — same _2() the swatch mouseleave / hex blur paths call —
@@ -1199,9 +1303,6 @@ function D0() {
     if (window.HkColorPicker && typeof window.HkColorPicker.close === "function") {
       window.HkColorPicker.close({ silent: true });
     }
-    if (_svPicker) { _svPicker.remove(); _svPicker = null; }
-    document.removeEventListener("pointerdown", _svOutside, !0);
-    document.removeEventListener("keydown", _svEsc, !0);
   }
   function oe(i, useDual) {
     var c, p, d;
@@ -1226,7 +1327,9 @@ function D0() {
     }), a.forEach((u) => {
       var y;
       return (y = u == null ? void 0 : u.afterChange) == null ? void 0 : y.call(u);
-    }), o0(o.bgcolor), Pe();
+    });
+    const _recTok = !useDual ? (_normChipVal(i) || o.bgcolor) : (!_dualLinked && _titleHex && _bodyHex ? `${_titleHex}|${_bodyHex}` : o.bgcolor);
+    o0(_recTok), Pe();
     const l = ((c = window.LGraphCanvas) == null ? void 0 : c.active_canvas) ?? ((p = window.app) == null ? void 0 : p.canvas);
     (d = l == null ? void 0 : l.setDirty) == null || d.call(l, !0, !0);
   }
@@ -1317,8 +1420,8 @@ function D0() {
     }), i.addEventListener("mouseleave", () => { _2(), D2 = !1; }), i.addEventListener("blur", () => { _2(), D2 = !1; });
   }
   function ne(i, t = !0) {
-    const o = v2(i), a = o.bgcolor.toUpperCase(), l = document.createElement(t ? "button" : "div");
-    return t && (l.type = "button", l.setAttribute("aria-label", `${_("applyColor")} ${a}`), l.title = `${_("applyColor")} ${a}`), l.className = "hk-color-chip hk-color-chip-dual", l.style.setProperty("--hk-chip-title", o.color), l.style.setProperty("--hk-chip-body", o.bgcolor), l.style.borderColor = o.color, l.dataset.colorHex = o.bgcolor, t && s0(l, i), l;
+    const _tok = _normChipVal(i) || "#295f94", o = v2(_tok), a = _splitChipVal(_tok) ? `${o.color.toUpperCase()} / ${o.bgcolor.toUpperCase()}` : o.bgcolor.toUpperCase(), l = document.createElement(t ? "button" : "div");
+    return t && (l.type = "button", l.setAttribute("aria-label", `${_("applyColor")} ${a}`), l.title = `${_("applyColor")} ${a}`), l.className = "hk-color-chip hk-color-chip-dual", l.style.setProperty("--hk-chip-title", o.color), l.style.setProperty("--hk-chip-body", o.bgcolor), l.dataset.colorHex = _tok, t && s0(l, _tok), l;
   }
   function le(i, t) {
     const _all = _allPalettes();
@@ -1326,26 +1429,29 @@ function D0() {
     const o = _all.length, a = (t % o + o) % o;
     o2 = a;
     const l = _all[a].map(c => c);
-    const _sorted = _sortColorsByHue(l);
-    i.replaceChildren(), _sorted.forEach((p) => {
+    i.replaceChildren(), l.forEach((p) => {
       const d = ne(p);
       i.appendChild(d);
     }), i.setAttribute("aria-label", _("harmonyPaletteOf").replace("{a}", a + 1).replace("{o}", o));
     const c = H == null ? void 0 : H.querySelector(".hk-palette-select");
-    c && (c.value = String(a)), Pe();
+    c && (c.value = String(a));
+    const cLbl = H == null ? void 0 : H.querySelector(".hk-palette-select-label");
+    cLbl && (cLbl.textContent = `${a + 1}. ${N2(a)}`), Pe();
   }
   function Pe() {
-    var o, a;
+    var o, a, b;
     if (!H) return;
     const i = (a = (o = e2.colorOption) == null ? void 0 : o.bgcolor) == null ? void 0 : a.toLowerCase();
+    const tc = (b = (o = e2.colorOption) == null ? void 0 : o.color) == null ? void 0 : b.toLowerCase();
+    const pairKey = tc && i ? `${tc}|${i}` : null;
     H.querySelectorAll(".hk-color-chip").forEach((l) => {
       var p;
       const c = (p = l.dataset.colorHex) == null ? void 0 : p.toLowerCase();
-      l.classList.toggle("selected", !!c && !!i && c === i);
+      l.classList.toggle("selected", !!c && ((!!pairKey && c === pairKey) || (!!i && !c.includes("|") && c === i)));
     });
   }
   let F2 = !1, v = null, ce = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-  let _dualMode = "B", _dualLinked = !0, _titleHex = null, _bodyHex = null, _colorClip = null, _svPicker = null;
+  let _dualMode = "B", _dualLinked = !0, _titleHex = null, _bodyHex = null, _colorClip = null;
   let _clipBtns = { mainCopy: null, mainPaste: null, quickCopy: null, quickPaste: null };
   let _grpPreviewCbs = [];
   function _updateClipUI() {
@@ -1389,6 +1495,10 @@ function D0() {
   });
   function n0() {
     if (!T) return;
+    if (!_langManual) {
+      const auto = De();
+      if (auto !== x2) { x2 = auto; Ie(); }
+    }
     S2(), F2 = !0;
     const i = T.offsetWidth || 280, t = T.offsetHeight || 500;
     let o = ce.x - i / 2, a = ce.y - t / 2;
@@ -1406,7 +1516,7 @@ function D0() {
     const p = document.querySelector(".hk-align-popup");
     p && p.classList.remove("visible");
     const d = document.querySelector(".hk-float-hint");
-    d && d.classList.remove("visible"), setTimeout(() => {
+    d && d.classList.remove("visible"), $2(), _scheduleSelFallback(300), setTimeout(() => {
       H == null || H.focus();
     }, 0);
   }
@@ -1419,6 +1529,8 @@ function D0() {
     q && q.classList.remove("visible");
     const a = document.querySelector(".hk-align-popup");
     a && a.classList.remove("visible");
+    document.querySelectorAll(".hk-palette-menu").forEach((el) => el.remove());
+    document.querySelectorAll(".hk-palette-select-wrap.open").forEach((el) => el.classList.remove("open"));
   }
   function pe(i) {
     (typeof i === "boolean" ? i : !F2) ? n0() : l0();
@@ -1544,7 +1656,7 @@ function D0() {
     });
     document.body.appendChild(v);
     const N = document.createElement("div");
-    N.className = "hk-quick-color-popup", document.body.appendChild(N);
+    N.className = "hk-quick-color-popup notranslate", N.translate = false, N.setAttribute("translate", "no"), document.body.appendChild(N);
     let X, F, f = "right";
     const w = () => {
       N.replaceChildren();
@@ -1556,18 +1668,18 @@ function D0() {
           const z = document.createElement("button");
           z.type = "button", z.className = "hk-quick-random", z.innerHTML = "&#127922;", z.title = _("randomColor"), z.setAttribute("aria-label", _("randomColor")), z.addEventListener("click", (P) => {
             P.stopPropagation(), _2();
-            const E = Math.floor(Math.random() * 16777216).toString(16).padStart(6, "0"), hex = `#${E}`;
+            const hex = _randomNiceHex();
             oe(hex), w();
           }), _grid.appendChild(z);
         } else {
           const z = document.createElement("button");
-          const _o = v2(C);
-          z.type = "button", z.className = "hk-quick-chip", z.style.background = `linear-gradient(to bottom, ${_o.color} 0%, ${_o.color} 38%, ${_o.bgcolor} 38%, ${_o.bgcolor} 100%)`, z.style.borderColor = _o.color, z.title = C, z.setAttribute("aria-label", C), z.addEventListener("mouseenter", () => {
+          const _tok = _normChipVal(C) || "#295f94", _o = v2(_tok), _disp = _splitChipVal(_tok) ? `${_o.color.toUpperCase()} / ${_o.bgcolor.toUpperCase()}` : _o.bgcolor.toUpperCase(), _lbl = `${_("applyColor")} ${_disp}`;
+          z.type = "button", z.className = "hk-quick-chip hk-color-chip-dual", z.style.setProperty("--hk-chip-title", _o.color), z.style.setProperty("--hk-chip-body", _o.bgcolor), z.dataset.colorHex = _tok, z.title = _lbl, z.setAttribute("aria-label", _lbl), z.addEventListener("mouseenter", () => {
             if (!A.length && !L2.length) return;
-            const _o = v2(C);
+            const _o = v2(_tok);
             W2(_o), se(_o);
           }), z.addEventListener("mouseleave", () => _2()), z.addEventListener("click", (P) => {
-            P.stopPropagation(), _2(), oe(C);
+            P.stopPropagation(), _2(), oe(_tok);
           }), _grid.appendChild(z);
         }
       });
@@ -1618,7 +1730,7 @@ function D0() {
       }, 200);
     });
     const J = document.createElement("div");
-    J.className = "hk-float-hint", document.body.appendChild(J);
+    J.className = "hk-float-hint notranslate", J.translate = false, J.setAttribute("translate", "no"), document.body.appendChild(J);
     let i2, G, $ = !1;
     const g = () => {
       if ($) return;
@@ -1639,7 +1751,17 @@ function D0() {
       let l2;
       j && R ? l2 = m.right + P : !j && Q ? l2 = m.left - P - C : R ? l2 = m.right + P : l2 = m.left - P - C;
       let u2 = m.top + m.height / 2 - z / 2;
-      u2 = Math.max(10, Math.min(u2, window.innerHeight - z - 10)), J.style.left = l2 + "px", J.style.top = u2 + "px";
+      u2 = Math.max(10, Math.min(u2, window.innerHeight - z - 10));
+      if (N && N.classList.contains("visible")) {
+        const nr = N.getBoundingClientRect();
+        const ovX = l2 < nr.right + 4 && l2 + C > nr.left - 4;
+        const ovY = u2 < nr.bottom + 4 && u2 + z > nr.top - 4;
+        if (ovX && ovY) {
+          l2 = Math.max(10, Math.min(nr.right - C, window.innerWidth - C - 10));
+          u2 = nr.top - z - 8 >= 10 ? nr.top - z - 8 : Math.min(nr.bottom + 8, window.innerHeight - z - 10);
+        }
+      }
+      J.style.left = l2 + "px", J.style.top = u2 + "px";
     }, K = () => {
       F2 || t || (g(), B(), J.classList.add("visible"));
     }, V = () => {
@@ -1655,7 +1777,7 @@ function D0() {
       }, 150);
     });
     const Z = document.createElement("div");
-    Z.className = "hk-align-popup", document.body.appendChild(Z);
+    Z.className = "hk-align-popup notranslate", Z.translate = false, Z.setAttribute("translate", "no"), document.body.appendChild(Z);
     let a2 = !1;
     const _syncFontPresets = (value) => {
       Z.querySelectorAll(".hk-grp-font-preset").forEach((btn) => {
@@ -1676,13 +1798,15 @@ function D0() {
       _grpDiv.className = "hk-align-popup-divider", Z.appendChild(_grpDiv);
       const _grpTitle = document.createElement("div");
       _grpTitle.className = "hk-align-popup-title", _grpTitle.textContent = _("groupSection"), Z.appendChild(_grpTitle);
+      const _grpActRow = document.createElement("div");
+      _grpActRow.className = "hk-group-action-row";
       const _grpBtn = document.createElement("button");
       _grpBtn.type = "button", _grpBtn.className = "hk-create-group-btn", _grpBtn.dataset.alignmentType = "create-group";
       _grpBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/></svg><span class="hk-grp-label">' + _("createGroup") + '</span><span class="hk-grp-color-dot"></span>';
       _grpBtn.setAttribute("aria-label", _("createGroup"));
       const _grpDot = _grpBtn.querySelector(".hk-grp-color-dot");
       const _grpUpdatePreview = () => {
-        const _hex = _colorClip ? (_colorClip.groupcolor || _colorClip.bgcolor || _colorClip.color || null) : (f2.length > 0 && f2[0] ? f2[0] : null);
+        const _hex = _colorClip ? (_colorClip.groupcolor || _colorClip.bgcolor || _colorClip.color || null) : (f2.length > 0 && f2[0] ? v2(f2[0]).groupcolor : null);
         if (_hex && _grpDot) { _grpDot.style.background = _hex; _grpDot.style.display = ""; }
         else if (_grpDot) { _grpDot.style.display = "none"; }
       };
@@ -1692,11 +1816,21 @@ function D0() {
       _grpBtn.addEventListener("mouseleave", () => { ze(); });
       _grpBtn.addEventListener("click", () => {
         ze(), Y(), _hkCreateGroup();
-      }), Z.appendChild(_grpBtn);
+      }), _grpActRow.appendChild(_grpBtn);
+      const _fitGrpBtn = document.createElement("button");
+      _fitGrpBtn.type = "button", _fitGrpBtn.className = "hk-create-group-btn hk-fit-group-btn";
+      _fitGrpBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg><span>' + _("fitGroupShort") + '</span>';
+      _fitGrpBtn.setAttribute("aria-label", _("fitGroup"));
+      _fitGrpBtn.addEventListener("mouseenter", () => { Ge(_fitGrpBtn, _("fitGroup")); });
+      _fitGrpBtn.addEventListener("mouseleave", () => { ze(); });
+      _fitGrpBtn.addEventListener("click", () => {
+        ze();
+        const fitted = window.HkGroups && window.HkGroups.fitGroupToNodes ? window.HkGroups.fitGroupToNodes() : 0;
+        k2(_(fitted > 0 ? "groupFitted" : (L2 && L2.length > 0 ? "groupFitEmpty" : "needSelectGroup")), fitted > 0 ? "success" : "warning");
+      }), _grpActRow.appendChild(_fitGrpBtn), Z.appendChild(_grpActRow);
       // 整组静音/旁路（与面板同款行为：作用于选中的组，再点恢复）
       const _grpModeRow = document.createElement("div");
-      _grpModeRow.style.cssText = "display:flex;gap:8px;margin-top:8px";
-      const _popupModeBtnStyle = "flex:1;padding:5px 0;border:1px solid #444;border-radius:4px;background:#222;color:#ccc;cursor:pointer;font-size:11px";
+      _grpModeRow.className = "hk-group-mode-row";
       const _popupModeClick = (mode, okKey) => () => {
         const r = window.HkGroups && window.HkGroups.setGroupMode ? window.HkGroups.setGroupMode(mode) : -1;
         r === -1 ? k2(_("needSelectGroup"), "warning") : k2(_(r === 0 ? "groupModeRestored" : okKey), r === 0 ? "info" : "success");
@@ -1704,13 +1838,13 @@ function D0() {
       const _pm = document.createElement("button");
       _pm.type = "button", _pm.className = "hk-group-mode-btn", _pm.textContent = _("muteGroup"), _pm.setAttribute("data-i18n", "muteGroup");
       _pm.title = _("muteGroup"), _pm.setAttribute("aria-label", _("muteGroup")), _pm.setAttribute("data-i18n-label", "muteGroup");
-      _pm.style.cssText = _popupModeBtnStyle, _pm.disabled = !0;
+      _pm.disabled = !0;
       _pm.addEventListener("click", _popupModeClick(2, "groupModeMuted"));
       _grpModeRow.appendChild(_pm);
       const _pb = document.createElement("button");
       _pb.type = "button", _pb.className = "hk-group-mode-btn", _pb.textContent = _("bypassGroup"), _pb.setAttribute("data-i18n", "bypassGroup");
       _pb.title = _("bypassGroup"), _pb.setAttribute("aria-label", _("bypassGroup")), _pb.setAttribute("data-i18n-label", "bypassGroup");
-      _pb.style.cssText = _popupModeBtnStyle, _pb.disabled = !0;
+      _pb.disabled = !0;
       _pb.addEventListener("click", _popupModeClick(4, "groupModeBypassed"));
       _grpModeRow.appendChild(_pb), Z.appendChild(_grpModeRow);
       const _fsRow = document.createElement("div");
@@ -1901,14 +2035,14 @@ function D0() {
       const n = T.getBoundingClientRect();
       p(n.left, n.top);
     };
-    H = document.createElement("div"), H.className = "hk-panel", H.setAttribute("role", "region"), H.setAttribute("aria-label", "Node Alignment alignment tools"), H.tabIndex = -1, H.addEventListener("mousemove", () => {
+    H = document.createElement("div"), H.className = "hk-panel notranslate", H.translate = false, H.setAttribute("translate", "no"), H.setAttribute("role", "region"), H.setAttribute("aria-label", _("panelRegionLabel")), H.tabIndex = -1, H.addEventListener("mousemove", () => {
       if (D2) { D2 = !1; }
     }), H.addEventListener("dblclick", (n) => {
       const h = n.target;
       h.closest("button") || h.closest("input") || h.closest("select") || h.closest("label") || h.classList.contains("hk-color-chip") || h.closest(".hk-color-chip") || pe(!1);
     });
     const x = document.createElement("div");
-    x.className = "hk-dblclose-hint", x.setAttribute("data-i18n", "dblclickClose"), x.textContent = _("dblclickClose"), document.body.appendChild(x);
+    x.className = "hk-dblclose-hint notranslate", x.translate = false, x.setAttribute("translate", "no"), x.setAttribute("data-i18n", "dblclickClose"), x.textContent = _("dblclickClose"), document.body.appendChild(x);
     let hintShowT, hintHideT;
     const N = (n) => { const _el = n.closest ? n : (n.target || n); if (!_el || !_el.closest) return !1; return !!_el.closest(".hk-header"); }, X = (n) => {
       const h = n.target;
@@ -1935,7 +2069,7 @@ function D0() {
     const S = document.createElement("img");
     S.src = he, S.alt = "", S.draggable = !1, s.appendChild(S);
     const O = document.createElement("span");
-    O.textContent = _("title"), O.setAttribute("data-i18n", "title"), s.appendChild(O), d2 = document.createElement("button"), d2.type = "button", d2.className = "hk-lang-toggle", d2.setAttribute("aria-label", _("switchLanguage")), d2.setAttribute("data-i18n-label", "switchLanguage"), d2.textContent = _("langLabel"), d2.addEventListener("click", () => {
+    O.textContent = _("title"), O.setAttribute("data-i18n", "title"), s.appendChild(O), d2 = document.createElement("button"), d2.type = "button", d2.className = "hk-lang-toggle", d2.setAttribute("aria-label", _("switchLanguage")), d2.setAttribute("data-i18n-label", "switchLanguage"), d2.setAttribute("data-lang-label", _("langLabel")), d2.addEventListener("click", () => {
       x2 = x2 === "en" ? "zh" : "en", Te(x2), Ie();
     }), w.appendChild(s);
     const J = document.createElement("div");
@@ -1949,11 +2083,11 @@ function D0() {
     const G = ke();
     G.classList.add("hk-section-primary"), G.appendChild(H2(_("basicAlignment"), "basicAlignment")), G.appendChild(Z2(xe, "basic")), G.appendChild(H2(_("sizeAdjustment"), "sizeAdjustment")), G.appendChild(Z2(Ce, "size")), G.appendChild(H2(_("flowAlignment"), "flowAlignment")), G.appendChild(Z2(we, "flow"));
     const _gapRow = document.createElement("div");
-    _gapRow.className = "hk-spacing-row", _gapRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:8px;padding:0 4px";
+    _gapRow.className = "hk-spacing-row";
     const _gapLabel = document.createElement("span");
     _gapLabel.className = "hk-spacing-label", _gapLabel.textContent = _("alignGap"), _gapLabel.setAttribute("data-i18n", "alignGap");
     const _gapInput = document.createElement("input");
-    _gapInput.type = "number", _gapInput.min = "0", _gapInput.max = "200", _gapInput.value = _alignGap, _gapInput.className = "hk-spacing-input", _gapInput.style.cssText = "width:50px;padding:2px 4px;border:1px solid #444;border-radius:4px;background:#222;color:#eee;font-size:11px", _gapInput.addEventListener("change", () => {
+    _gapInput.type = "number", _gapInput.min = "0", _gapInput.max = "200", _gapInput.value = _alignGap, _gapInput.className = "hk-spacing-input", _gapInput.addEventListener("change", () => {
       const gapVal = parseInt(_gapInput.value);
       if (!isNaN(gapVal) && gapVal >= 0 && gapVal <= 200) {
         _alignGap = gapVal;
@@ -1967,9 +2101,9 @@ function D0() {
     _hkRedoBtn = document.createElement("button");
     _hkRedoBtn.type = "button", _hkRedoBtn.className = "hk-undo-redo-btn", _hkRedoBtn.innerHTML = "\u21B7", _hkRedoBtn.title = _("redo"), _hkRedoBtn.setAttribute("aria-label", _("redo")), _hkRedoBtn.setAttribute("data-i18n-label", "redo"), _hkRedoBtn.disabled = !0, _hkRedoBtn.addEventListener("click", () => _hkRedo()), _gapRow.appendChild(_hkRedoBtn);
     const _snapLabel = document.createElement("span");
-    _snapLabel.className = "hk-spacing-label", _snapLabel.textContent = _("snapDistance"), _snapLabel.setAttribute("data-i18n", "snapDistance"), _snapLabel.style.cssText = "margin-left:auto;min-width:fit-content";
+    _snapLabel.className = "hk-spacing-label hk-snap-label", _snapLabel.textContent = _("snapDistance"), _snapLabel.setAttribute("data-i18n", "snapDistance");
     const _snapInput = document.createElement("input");
-    _snapInput.id = "hk-snap-dist-input", _snapInput.type = "number", _snapInput.min = "4", _snapInput.max = "16", _snapInput.step = "1", _snapInput.className = "hk-spacing-input", _snapInput.style.cssText = "width:40px;padding:2px 4px;border:1px solid #444;border-radius:4px;background:#222;color:#eee;font-size:11px";
+    _snapInput.id = "hk-snap-dist-input", _snapInput.type = "number", _snapInput.min = "4", _snapInput.max = "16", _snapInput.step = "1", _snapInput.className = "hk-spacing-input hk-snap-input";
     if (window.HkSnap) { _snapInput.value = window.HkSnap.getSnapDist(); }
     else { _snapInput.value = 8; }
     _snapInput.title = _("snapDistance"), _snapInput.setAttribute("aria-label", _("snapDistance")), _snapInput.setAttribute("data-i18n-label", "snapDistance");
@@ -1981,14 +2115,12 @@ function D0() {
         _snapInput.value = window.HkSnap ? window.HkSnap.getSnapDist() : 8;
       }
     }), _gapRow.appendChild(_snapLabel), _gapRow.appendChild(_snapInput), G.appendChild(_gapRow);
-    // 组操作行：整组静音/旁路（作用于选中的组，组内已全是该状态时再点恢复）
     const _groupRow = document.createElement("div");
-    _groupRow.style.cssText = "display:flex;gap:8px;margin-top:8px;padding:0 4px";
-    const _grpBtnStyle = "flex:1;padding:4px 0;border:1px solid #444;border-radius:4px;background:#222;color:#ccc;cursor:pointer;font-size:11px";
+    _groupRow.className = "hk-panel-group-row";
     _grpMuteBtn = document.createElement("button");
     _grpMuteBtn.type = "button", _grpMuteBtn.className = "hk-group-mode-btn", _grpMuteBtn.textContent = _("muteGroup"), _grpMuteBtn.setAttribute("data-i18n", "muteGroup");
     _grpMuteBtn.title = _("muteGroup"), _grpMuteBtn.setAttribute("aria-label", _("muteGroup")), _grpMuteBtn.setAttribute("data-i18n-label", "muteGroup");
-    _grpMuteBtn.style.cssText = _grpBtnStyle, _grpMuteBtn.disabled = !0;
+    _grpMuteBtn.disabled = !0;
     _grpMuteBtn.addEventListener("click", () => {
       const r = window.HkGroups && window.HkGroups.setGroupMode ? window.HkGroups.setGroupMode(2) : -1;
       r === -1 ? k2(_("needSelectGroup"), "warning") : k2(_(r === 0 ? "groupModeRestored" : "groupModeMuted"), r === 0 ? "info" : "success");
@@ -1996,7 +2128,7 @@ function D0() {
     _grpBypassBtn = document.createElement("button");
     _grpBypassBtn.type = "button", _grpBypassBtn.className = "hk-group-mode-btn", _grpBypassBtn.textContent = _("bypassGroup"), _grpBypassBtn.setAttribute("data-i18n", "bypassGroup");
     _grpBypassBtn.title = _("bypassGroup"), _grpBypassBtn.setAttribute("aria-label", _("bypassGroup")), _grpBypassBtn.setAttribute("data-i18n-label", "bypassGroup");
-    _grpBypassBtn.style.cssText = _grpBtnStyle, _grpBypassBtn.disabled = !0;
+    _grpBypassBtn.disabled = !0;
     _grpBypassBtn.addEventListener("click", () => {
       const r = window.HkGroups && window.HkGroups.setGroupMode ? window.HkGroups.setGroupMode(4) : -1;
       r === -1 ? k2(_("needSelectGroup"), "warning") : k2(_(r === 0 ? "groupModeRestored" : "groupModeBypassed"), r === 0 ? "info" : "success");
@@ -2007,14 +2139,104 @@ function D0() {
     g.classList.add("hk-color-section-title"), $.appendChild(g);
     const B = document.createElement("div");
     B.className = "hk-palette-bar";
+    const _selWrap = document.createElement("div");
+    _selWrap.className = "hk-palette-select-wrap";
     const K = document.createElement("select");
-    K.className = "hk-palette-select", K.setAttribute("aria-label", _("presetPalettes")), _allPalettes().forEach((n, h) => {
+    K.className = "hk-palette-select", K.hidden = !0, K.style.display = "none", K.tabIndex = -1, K.setAttribute("aria-hidden", "true"), _allPalettes().forEach((n, h) => {
       const E = document.createElement("option");
       E.value = String(h), E.textContent = `${h + 1}. ${N2(h)}`, K.appendChild(E);
     }), K.value = String(o2), K.addEventListener("change", () => {
       const n = parseInt(K.value);
       isNaN(n) || m(n);
-    }), B.appendChild(K);
+    });
+    const _selBtn = document.createElement("button");
+    _selBtn.type = "button", _selBtn.className = "hk-palette-select-btn", _selBtn.setAttribute("aria-label", _("presetPalettes")), _selBtn.setAttribute("aria-haspopup", "listbox");
+    const _selLbl = document.createElement("span");
+    _selLbl.className = "hk-palette-select-label", _selLbl.textContent = `${o2 + 1}. ${N2(o2)}`;
+    _selBtn.appendChild(_selLbl);
+    let _palMenuClose = null;
+    _selBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (_palMenuClose) { _palMenuClose(); return; }
+      document.querySelectorAll(".hk-palette-menu").forEach((el) => el.remove());
+      const menu = document.createElement("div");
+      menu.className = "hk-palette-menu notranslate";
+      menu.translate = false;
+      menu.setAttribute("translate", "no");
+      menu.setAttribute("role", "listbox");
+      menu.style.setProperty("--hk-menu-opacity", String(Math.min(0.97, Oe() + 0.08)));
+      _allPalettes().forEach((cols, idx) => {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "hk-palette-menu-item" + (idx === o2 ? " active" : "");
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", idx === o2 ? "true" : "false");
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "hk-palette-menu-name";
+        nameSpan.textContent = `${idx + 1}. ${N2(idx)}`;
+        const dotsWrap = document.createElement("span");
+        dotsWrap.className = "hk-palette-menu-swatches";
+        const sample = cols.length >= 15 ? [cols[0], cols[3], cols[6], cols[9], cols[12]] : cols.slice(0, 5);
+        sample.forEach((hx) => {
+          const sw = document.createElement("i");
+          sw.style.background = v2(hx).color;
+          dotsWrap.appendChild(sw);
+        });
+        item.appendChild(nameSpan), item.appendChild(dotsWrap);
+        item.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeMenu();
+          m(idx);
+        });
+        menu.appendChild(item);
+      });
+      const menuFoot = document.createElement("div");
+      menuFoot.className = "hk-palette-menu-foot";
+      const expBtn = document.createElement("button");
+      expBtn.type = "button", expBtn.className = "hk-palette-menu-io-btn", expBtn.textContent = "\u2197 " + _("exportConfig");
+      expBtn.addEventListener("click", (e2) => {
+        e2.stopPropagation();
+        closeMenu();
+        _downloadPluginConfig();
+      });
+      const impBtn = document.createElement("button");
+      impBtn.type = "button", impBtn.className = "hk-palette-menu-io-btn", impBtn.textContent = "\u2199 " + _("importConfig");
+      impBtn.addEventListener("click", (e2) => {
+        e2.stopPropagation();
+        closeMenu();
+        _triggerConfigImport();
+      });
+      menuFoot.appendChild(expBtn), menuFoot.appendChild(impBtn), menu.appendChild(menuFoot);
+      document.body.appendChild(menu);
+      _selWrap.classList.add("open");
+      const wr = _selWrap.getBoundingClientRect();
+      const mw = Math.max(wr.width + 64, 224);
+      menu.style.width = `${mw}px`;
+      const mh = menu.offsetHeight || 260;
+      let left = Math.min(wr.left, window.innerWidth - mw - 10);
+      left = Math.max(10, left);
+      let top = wr.bottom + 5;
+      if (top + mh > window.innerHeight - 10 && wr.top - mh - 5 >= 10) top = wr.top - mh - 5;
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+      const onOut = (e2) => {
+        if (!menu.contains(e2.target) && !_selWrap.contains(e2.target)) closeMenu();
+      };
+      const onEsc = (e2) => {
+        if (e2.key === "Escape") { e2.preventDefault(); e2.stopImmediatePropagation(); closeMenu(); }
+      };
+      function closeMenu() {
+        document.removeEventListener("pointerdown", onOut, true);
+        document.removeEventListener("keydown", onEsc, true);
+        menu.remove();
+        _selWrap.classList.remove("open");
+        _palMenuClose = null;
+      }
+      _palMenuClose = closeMenu;
+      document.addEventListener("pointerdown", onOut, true);
+      document.addEventListener("keydown", onEsc, true);
+    });
+    _selWrap.appendChild(K), _selWrap.appendChild(_selBtn), B.appendChild(_selWrap);
     const V = document.createElement("div");
     V.className = "hk-color-carousel";
     const n2 = document.createElement("button");
@@ -2025,14 +2247,14 @@ function D0() {
     a2.type = "button", a2.className = "hk-palette-arrow hk-palette-arrow-next", a2.innerHTML = "&#9654;", V.appendChild(a2);
     const s2 = document.createElement("button");
     s2.type = "button", s2.className = "hk-palette-random", s2.innerHTML = "&#127922;", s2.setAttribute("aria-label", _("randomColor")), s2.title = _("randomColor"), s2.setAttribute("data-i18n-label", "randomColor"), s2.addEventListener("click", () => {
-      const E = Math.floor(Math.random() * 16777216).toString(16).padStart(6, "0"), hex = `#${E}`;
+      const hex = _randomNiceHex();
       oe(hex), Fe(hex);
     }), V.appendChild(s2);
+    // 🎨 distinguishes "Save saved colors as a new palette" from 💾 "Save single color"
     const _savePalBtn = document.createElement("button");
-    _savePalBtn.type = "button", _savePalBtn.className = "hk-palette-save-btn", _savePalBtn.innerHTML = "\u{1F4BE}", _savePalBtn.title = _("savePalette"), _savePalBtn.setAttribute("aria-label", _("savePalette")), _savePalBtn.setAttribute("data-i18n-label", "savePalette"), _savePalBtn.addEventListener("click", () => {
+    _savePalBtn.type = "button", _savePalBtn.className = "hk-palette-save-btn", _savePalBtn.innerHTML = "\u{1F3A8}", _savePalBtn.title = _("savePalette"), _savePalBtn.setAttribute("aria-label", _("savePalette")), _savePalBtn.setAttribute("data-i18n-label", "savePalette"), _savePalBtn.addEventListener("click", () => {
       if (!C2.length) { k2(_("noSavedColors"), "warning"); return; }
-      // Electron 壳不实现 window.prompt（点了没反应）——面板小对话框替代
-      _hkDialog({ message: _("paletteNamePrompt"), needInput: true, defaultValue: `My Palette ${_customPalettes.length + 1}`, anchor: _savePalBtn, onOk: (_name) => {
+      _hkDialog({ message: _("paletteNamePrompt"), needInput: true, defaultValue: _("defaultPaletteName").replace("{n}", _customPalettes.length + 1), anchor: _savePalBtn, onOk: (_name) => {
         _customPalettes.push({ name: _name, colors: [...C2] });
         _saveCustomPalettes();
         _rebuildPaletteNav(K, h2, r, L, Y);
@@ -2044,7 +2266,6 @@ function D0() {
     _delPalBtn.type = "button", _delPalBtn.className = "hk-palette-delete-btn", _delPalBtn.innerHTML = "\u{1F5D1}\uFE0F", _delPalBtn.title = _("deletePalette"), _delPalBtn.setAttribute("aria-label", _("deletePalette")), _delPalBtn.setAttribute("data-i18n-label", "deletePalette"), _delPalBtn.style.display = "none", _delPalBtn.addEventListener("click", () => {
       if (!_isCustomPalette(o2)) return;
       const _idx = o2 - g2.length;
-      // window.confirm 在 Electron 隐藏页面会静默返回 false —— 同上用小对话框
       _hkDialog({ message: _("confirmDeletePalette"), anchor: _delPalBtn, onOk: () => {
         _customPalettes.splice(_idx, 1), _saveCustomPalettes();
         o2 = 0, _rebuildPaletteNav(K, h2, r, L, Y), le(r2, 0), L(), Y();
@@ -2057,7 +2278,8 @@ function D0() {
     h2.className = "hk-palette-dots", h2.setAttribute("role", "tablist");
     const r = [], L = () => {
       const n = _paletteCount(), h = (o2 - 1 + n) % n, E = (o2 + 1) % n;
-      n2.setAttribute("aria-label", _("showColorSetOf").replace("{a}", h + 1).replace("{o}", n)), a2.setAttribute("aria-label", _("showColorSetOf").replace("{a}", E + 1).replace("{o}", n)), Z.textContent = `${o2 + 1}/${n}`, K.value = String(o2);
+      const _prevSetLbl = _("showColorSetOf").replace("{a}", h + 1).replace("{o}", n), _nextSetLbl = _("showColorSetOf").replace("{a}", E + 1).replace("{o}", n);
+      n2.setAttribute("aria-label", _prevSetLbl), n2.title = _prevSetLbl, a2.setAttribute("aria-label", _nextSetLbl), a2.title = _nextSetLbl, Z.textContent = `${o2 + 1}/${n}`, K.value = String(o2), _selLbl.textContent = `${o2 + 1}. ${N2(o2)}`;
       _delPalBtn.style.display = _isCustomPalette(o2) ? "" : "none";
     }, Y = () => {
       r.forEach((n, h) => {
@@ -2085,8 +2307,8 @@ function D0() {
         _allPalettes().forEach((n, h) => {
           const E = document.createElement("button");
           E.type = "button", E.className = "hk-palette-dot", E.setAttribute("role", "tab");
-          const q = N2(h);
-          E.setAttribute("aria-label", q || `Palette ${h + 1}`), E.title = q || `Palette ${h + 1}`, E.addEventListener("click", () => m(h)), _dots.appendChild(E), _arr.push(E);
+          const q = N2(h) || _("paletteFallback").replace("{n}", h + 1);
+          E.setAttribute("aria-label", q), E.title = q, E.addEventListener("click", () => m(h)), _dots.appendChild(E), _arr.push(E);
         });
       }
       _L && _L(), _Y && _Y();
@@ -2094,8 +2316,8 @@ function D0() {
     _allPalettes().forEach((n, h) => {
       const E = document.createElement("button");
       E.type = "button", E.className = "hk-palette-dot", E.setAttribute("role", "tab");
-      const q = N2(h);
-      E.setAttribute("aria-label", q || `Palette ${h + 1}`), E.title = q || `Palette ${h + 1}`, E.addEventListener("click", () => m(h)), h2.appendChild(E), r.push(E);
+      const q = N2(h) || _("paletteFallback").replace("{n}", h + 1);
+      E.setAttribute("aria-label", q), E.title = q, E.addEventListener("click", () => m(h)), h2.appendChild(E), r.push(E);
     }), n2.addEventListener("click", () => M(-1)), a2.addEventListener("click", () => M(1));
     _cUndoBtn = document.createElement("button");
     _cUndoBtn.type = "button", _cUndoBtn.className = "hk-undo-redo-btn", _cUndoBtn.innerHTML = "\u21B6", _cUndoBtn.title = _("colorUndo"), _cUndoBtn.setAttribute("aria-label", _("colorUndo")), _cUndoBtn.setAttribute("data-i18n-label", "colorUndo"), _cUndoBtn.disabled = !0, _cUndoBtn.addEventListener("click", () => _cUndo());
@@ -2114,34 +2336,50 @@ function D0() {
     const P = document.createElement("span");
     P.className = "hk-custom-label", P.textContent = _("custom"), P.setAttribute("data-i18n", "custom"), z.appendChild(P), U = document.createElement("input"), U.type = "text", U.placeholder = "#RRGGBB", U.maxLength = 7, U.className = "hk-custom-hex", z.appendChild(U);
     const _tBtn = document.createElement("button");
-    _tBtn.type = "button", _tBtn.className = "hk-dual-btn hk-dual-t", _tBtn.textContent = "T", _tBtn.title = _("titleColor"), _tBtn.setAttribute("aria-label", _("titleColor")), _tBtn.setAttribute("data-i18n-label", "titleColor"), _tBtn.addEventListener("click", () => { if (_dualLinked) return; _dualMode = "T", _tBtn.classList.add("active"), _bBtn.classList.remove("active"); }), z.appendChild(_tBtn);
+    _tBtn.type = "button", _tBtn.className = "hk-dual-btn hk-dual-t", _tBtn.textContent = _("dualTLabel"), _tBtn.setAttribute("data-i18n", "dualTLabel"), _tBtn.title = _("titleColor"), _tBtn.setAttribute("aria-label", _("titleColor")), _tBtn.setAttribute("data-i18n-label", "titleColor"), _tBtn.addEventListener("click", () => { if (_dualLinked) return; _dualMode = "T", _tBtn.classList.add("active"), _bBtn.classList.remove("active"); if (_titleHex) Fe(_titleHex); }), z.appendChild(_tBtn);
     const _bBtn = document.createElement("button");
-    _bBtn.type = "button", _bBtn.className = "hk-dual-btn hk-dual-b", _bBtn.textContent = "B", _bBtn.title = _("bodyColor"), _bBtn.setAttribute("aria-label", _("bodyColor")), _bBtn.setAttribute("data-i18n-label", "bodyColor"), _bBtn.addEventListener("click", () => { if (_dualLinked) return; _dualMode = "B", _bBtn.classList.add("active"), _tBtn.classList.remove("active"); }), z.appendChild(_bBtn);
+    _bBtn.type = "button", _bBtn.className = "hk-dual-btn hk-dual-b", _bBtn.textContent = _("dualBLabel"), _bBtn.setAttribute("data-i18n", "dualBLabel"), _bBtn.title = _("bodyColor"), _bBtn.setAttribute("aria-label", _("bodyColor")), _bBtn.setAttribute("data-i18n-label", "bodyColor"), _bBtn.addEventListener("click", () => { if (_dualLinked) return; _dualMode = "B", _bBtn.classList.add("active"), _tBtn.classList.remove("active"); if (_bodyHex) Fe(_bodyHex); }), z.appendChild(_bBtn);
     const _linkBtn = document.createElement("button");
     _linkBtn.type = "button", _linkBtn.className = "hk-dual-btn hk-dual-link active", _linkBtn.innerHTML = "\u{1F517}", _linkBtn.title = _("dualLink"), _linkBtn.setAttribute("aria-label", _("dualLink")), _linkBtn.setAttribute("data-i18n-label", "dualLink"), _linkBtn.addEventListener("click", () => {
       _dualLinked = !_dualLinked, _linkBtn.classList.toggle("active", _dualLinked);
       if (!_dualLinked) {
-        const cur = p2(U == null ? void 0 : U.value) || "#353535", o = v2(cur);
+        const cur = p2(U == null ? void 0 : U.value) || "#295f94", o = v2(cur);
         _titleHex = o.color, _bodyHex = o.bgcolor;
       }
       _tBtn.classList.toggle("active", _dualMode === "T" && !_dualLinked), _bBtn.classList.toggle("active", _dualMode === "B" && !_dualLinked);
+      const _activeHex = !_dualLinked ? (_dualMode === "T" ? _titleHex : _bodyHex) : (p2(U == null ? void 0 : U.value) || _bodyHex);
+      if (_activeHex) Fe(_activeHex);
     }), z.appendChild(_linkBtn), C.appendChild(z);
     const j = document.createElement("div");
-    j.className = "hk-custom-row-bottom", c2 = document.createElement("button"), c2.type = "button", c2.className = "hk-custom-preview", c2.setAttribute("data-label", _("colorPreview")), c2.setAttribute("data-i18n-label", "colorPreview"), c2.setAttribute("aria-label", _("custom")), c2.title = _("custom"), c2.addEventListener("click", () => {
-      _openSvPicker(c2, (hex) => { Fe(hex); if (!A.length && !L2.length) return; const q = _buildOpt(hex); W2(q), se(q); }, (hex) => { _2(); oe(hex, !0); });
+    j.className = "hk-custom-row-bottom", c2 = document.createElement("button"), c2.type = "button", c2.className = "hk-custom-preview", c2.setAttribute("data-label", _("colorPreview")), c2.setAttribute("aria-label", _("custom")), c2.title = _("custom"), c2.addEventListener("click", () => {
+      _openSvPicker(c2, (hex) => { Fe(hex); if (!A.length && !L2.length) return; const q = _previewOpt(hex); W2(q), se(q); }, (hex) => { _2(); oe(hex, !0); });
     }), j.appendChild(c2);
     const _toolBar = document.createElement("div");
     _toolBar.className = "hk-custom-toolbar";
     const _pickBtn = document.createElement("button");
     _pickBtn.type = "button", _pickBtn.className = "hk-pick-btn", _pickBtn.innerHTML = "\u{1F4A7}", _pickBtn.title = _("pickColor"), _pickBtn.setAttribute("aria-label", _("pickColor")), _pickBtn.setAttribute("data-i18n-label", "pickColor"), _pickBtn.addEventListener("click", () => {
       if (!A.length && !L2.length) { k2(_("selectToApply"), "warning"); return; }
-      let raw = null;
-      for (const n of A) { if (n && n.bgcolor) { raw = n.bgcolor; break; } if (n && n.color) { raw = n.color; break; } }
-      if (!raw) for (const g of L2) { if (g && g.color) { raw = g.color; break; } }
-      if (!raw) { k2(_("noNodeColor"), "info"); return; }
-      const hex = p2(raw);
-      if (!hex) { k2(_("noNodeColor"), "info"); return; }
-      Fe(hex), o0(hex), k2(_("pickColor") + " ✓", "success");
+      let pickedTok = null;
+      let pickedTitle = null;
+      let pickedBody = null;
+      for (const n of A) {
+        const tc = n && n.color ? p2(n.color) : null;
+        const bc = n && n.bgcolor ? p2(n.bgcolor) : null;
+        if (tc && bc && tc !== bc) { pickedTitle = tc; pickedBody = bc; pickedTok = `${tc}|${bc}`; break; }
+        if (bc || tc) { pickedTok = bc || tc; break; }
+      }
+      if (!pickedTok) {
+        for (const g of L2) {
+          const gc = g && g.color ? p2(g.color) : null;
+          if (gc) { pickedTok = gc; break; }
+        }
+      }
+      if (!pickedTok) { k2(_("noNodeColor"), "info"); return; }
+      if (!_dualLinked && pickedTitle && pickedBody) {
+        _titleHex = pickedTitle;
+        _bodyHex = pickedBody;
+      }
+      Fe(pickedTok), o0(pickedTok), k2(_("pickColor") + " ✓", "success");
     }), _toolBar.appendChild(_pickBtn);
     const _eyeBtn = document.createElement("button");
     _eyeBtn.type = "button", _eyeBtn.className = "hk-pick-btn hk-eyedropper-btn", _eyeBtn.innerHTML = "\u{1F9EA}", _eyeBtn.title = _("eyedropper"), _eyeBtn.setAttribute("aria-label", _("eyedropper")), _eyeBtn.setAttribute("data-i18n-label", "eyedropper");
@@ -2152,8 +2390,13 @@ function D0() {
           const result = await ed.open();
           const hex = p2(result.sRGBHex);
           if (!hex) return;
-          Fe(hex), o0(hex), k2(_("eyedropper") + " \u2713", "success");
-          if (A.length || L2.length) { oe(hex); }
+          if (!_dualLinked) {
+            if (_dualMode === "T") _titleHex = hex;
+            else _bodyHex = hex;
+          }
+          const recTok = (!_dualLinked && _titleHex && _bodyHex) ? `${_titleHex}|${_bodyHex}` : hex;
+          Fe(hex), o0(recTok), k2(_("eyedropper") + " \u2713", "success");
+          if (A.length || L2.length) { oe(hex, !0); }
         } catch (e) {}
       });
     } else { _eyeBtn.style.display = "none"; }
@@ -2169,7 +2412,7 @@ function D0() {
     const _grpDot2 = document.createElement("span");
     _grpDot2.className = "hk-grp-color-dot", _grpDot2.style.display = "none", _grpBtn2.appendChild(_grpDot2);
     const _grpUpdatePreview2 = () => {
-      const _hex = _colorClip ? (_colorClip.groupcolor || _colorClip.bgcolor || _colorClip.color || null) : (f2.length > 0 && f2[0] ? f2[0] : null);
+      const _hex = _colorClip ? (_colorClip.groupcolor || _colorClip.bgcolor || _colorClip.color || null) : (f2.length > 0 && f2[0] ? v2(f2[0]).groupcolor : null);
       if (_hex) { _grpDot2.style.background = _hex; _grpDot2.style.display = ""; }
       else { _grpDot2.style.display = "none"; }
     };
@@ -2185,12 +2428,12 @@ function D0() {
     const _savedRow = document.createElement("div");
     _savedRow.className = "hk-saved-row";
     const _savedLeft = document.createElement("button");
-    _savedLeft.type = "button", _savedLeft.className = "hk-saved-nav hk-saved-nav-prev", _savedLeft.innerHTML = "&#9664;", _savedLeft.setAttribute("aria-label", _("prevSavedColors")), _savedLeft.addEventListener("click", () => {
+    _savedLeft.type = "button", _savedLeft.className = "hk-saved-nav hk-saved-nav-prev", _savedLeft.innerHTML = "&#9664;", _savedLeft.title = _("prevSavedColors"), _savedLeft.setAttribute("aria-label", _("prevSavedColors")), _savedLeft.setAttribute("data-i18n-label", "prevSavedColors"), _savedLeft.addEventListener("click", () => {
       if (_savedPage > 0) { _savedPage--; Me(); _updateSavedNav(); }
     }), _savedRow.appendChild(_savedLeft);
     w2 = document.createElement("div"), w2.className = "hk-color-recent hk-saved-strip", Me(), _savedRow.appendChild(w2);
     const _savedRight = document.createElement("button");
-    _savedRight.type = "button", _savedRight.className = "hk-saved-nav hk-saved-nav-next", _savedRight.innerHTML = "&#9654;", _savedRight.setAttribute("aria-label", _("nextSavedColors")), _savedRight.addEventListener("click", () => {
+    _savedRight.type = "button", _savedRight.className = "hk-saved-nav hk-saved-nav-next", _savedRight.innerHTML = "&#9654;", _savedRight.title = _("nextSavedColors"), _savedRight.setAttribute("aria-label", _("nextSavedColors")), _savedRight.setAttribute("data-i18n-label", "nextSavedColors"), _savedRight.addEventListener("click", () => {
       const _max = Math.max(0, Math.ceil(C2.length / 9) - 1);
       if (_savedPage < _max) { _savedPage++; Me(); _updateSavedNav(); }
     }), _savedRow.appendChild(_savedRight), $.appendChild(_savedRow);
@@ -2206,22 +2449,30 @@ function D0() {
     Fe(u2);
     const j2 = (n, h) => {
       const E = p2(n);
-      if (!E || (h === "color" && U && (U.value = E.toUpperCase()), He(E), !A.length && !L2.length)) return;
-      const q = _buildOpt(E);
+      if (!E) return;
+      _activeChipToken = null;
+      if (h === "color" && U) U.value = E.toUpperCase();
+      He(E);
+      if (!A.length && !L2.length) return;
+      const q = _previewOpt(E);
       W2(q), se(q);
     };
     U == null || U.addEventListener("input", () => j2(U.value, "text")), U == null || U.addEventListener("keydown", (n) => {
       n.key === "Enter" && (n.preventDefault(), Be(U.value));
     }), U == null || U.addEventListener("blur", () => _2());
     const m2 = () => {
-      const n = (U == null ? void 0 : U.value) || u2, h = p2(n);
-      h && (r0(h), R.classList.add("hk-save-flash"), window.setTimeout(() => R.classList.remove("hk-save-flash"), 350), _updateSavedNav());
+      const rawIn = p2((U == null ? void 0 : U.value) || "");
+      let tok = null;
+      if (!_dualLinked && _titleHex && _bodyHex) tok = `${_titleHex}|${_bodyHex}`;
+      else if (_activeChipToken && _splitChipVal(_activeChipToken)?.body === rawIn) tok = _activeChipToken;
+      else tok = _normChipVal((U == null ? void 0 : U.value) || u2);
+      tok && (r0(tok), R.classList.add("hk-save-flash"), window.setTimeout(() => R.classList.remove("hk-save-flash"), 350), _updateSavedNav());
     };
     R.addEventListener("click", m2), C.addEventListener("keydown", (n) => {
       (n.metaKey || n.ctrlKey) && n.key.toLowerCase() === "enter" && (n.preventDefault(), m2());
     }), f.appendChild(w), f.appendChild(i2), f.appendChild(G);
     const V2 = document.createElement("div");
-    V2.className = "hk-divider", V2.style.marginTop = "10px", f.appendChild(V2), f.appendChild($), H.appendChild(f);
+    V2.className = "hk-divider", f.appendChild(V2), f.appendChild($), H.appendChild(f);
     const z2 = document.createElement("div");
     z2.className = "hk-opacity-bar";
     const B2 = document.createElement("span");
@@ -2238,10 +2489,146 @@ function D0() {
       const n = Number(t2.value);
       e(n), Re(n / 100);
     }), H.appendChild(z2), T.appendChild(H), document.body.appendChild(T), me(), S2();
+    _syncConfigUI = () => {
+      _gapInput.value = String(_alignGap);
+      const opPct = Math.round(Oe() * 100);
+      t2.value = String(opPct);
+      e(opPct);
+      if (window.HkSnap) _snapInput.value = String(window.HkSnap.getSnapDist());
+      if (o2 >= _paletteCount()) o2 = 0;
+      _rebuildPaletteNav(K, h2, r, L, Y);
+      le(r2, o2);
+      Me();
+      _updateSavedNav();
+      Se();
+    };
   }
+  let _syncConfigUI = null;
+  function _buildConfigExport() {
+    let grpPresets = null;
+    try {
+      const raw = localStorage.getItem("hk-group-font-presets");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length === 5 && parsed.every((n) => Number.isInteger(n) && n >= 10 && n <= 300)) {
+          grpPresets = parsed;
+        }
+      }
+    } catch {}
+    return {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      customPalettes: _customPalettes.map((p) => ({ name: p.name, colors: [...p.colors] })),
+      savedColors: [...C2],
+      recentColors: [...f2],
+      alignGap: _alignGap,
+      panelOpacity: Oe(),
+      groupFontPresets: grpPresets,
+      snapDist: window.HkSnap?.getSnapDist ? window.HkSnap.getSnapDist() : null,
+      linkFocusConfig: window.HkLinkFocus?.getConfig ? window.HkLinkFocus.getConfig() : null
+    };
+  }
+  function _applyConfigImport(raw) {
+    let data = raw;
+    if (typeof raw === "string") {
+      try { data = JSON.parse(raw); } catch { return false; }
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+    const knownKeys = ["customPalettes", "savedColors", "recentColors", "alignGap", "panelOpacity", "groupFontPresets", "snapDist", "linkFocusConfig"];
+    if (!knownKeys.some((k) => k in data)) return false;
+
+    if (Array.isArray(data.customPalettes)) {
+      const byName = new Map(_customPalettes.map((p) => [p.name, p]));
+      for (const item of data.customPalettes) {
+        if (!item || typeof item !== "object" || typeof item.name !== "string") continue;
+        const name = item.name.trim().slice(0, 48);
+        if (!name || !Array.isArray(item.colors)) continue;
+        const clean = item.colors.map((c) => _normChipVal(c)).filter(Boolean).slice(0, 25);
+        if (!clean.length) continue;
+        if (byName.has(name)) {
+          byName.get(name).colors = clean;
+        } else {
+          const entry = { name, colors: clean };
+          _customPalettes.push(entry);
+          byName.set(name, entry);
+        }
+      }
+      _saveCustomPalettes();
+    }
+    if (Array.isArray(data.savedColors)) {
+      const cleanSaved = [];
+      for (const c of data.savedColors) {
+        const tok = _normChipVal(c);
+        if (tok && !cleanSaved.includes(tok)) cleanSaved.push(tok);
+      }
+      C2 = cleanSaved.slice(0, ee);
+      i0(C2);
+    }
+    if (Array.isArray(data.recentColors)) {
+      const cleanRecent = [];
+      for (const c of data.recentColors) {
+        const tok = _normChipVal(c);
+        if (tok && !cleanRecent.includes(tok)) cleanRecent.push(tok);
+      }
+      f2 = cleanRecent.slice(0, E2);
+      e0(f2);
+    }
+    if (typeof data.alignGap === "number" && Number.isFinite(data.alignGap)) {
+      _alignGap = Math.max(0, Math.min(200, Math.round(data.alignGap)));
+      try { localStorage.setItem("hk-align-gap", String(_alignGap)); } catch {}
+    }
+    if (typeof data.panelOpacity === "number" && Number.isFinite(data.panelOpacity)) {
+      Re(Math.max(0.2, Math.min(1, data.panelOpacity)));
+    }
+    if (Array.isArray(data.groupFontPresets) && data.groupFontPresets.length === 5 && data.groupFontPresets.every((n) => Number.isInteger(n) && n >= 10 && n <= 300)) {
+      try { localStorage.setItem("hk-group-font-presets", JSON.stringify(data.groupFontPresets)); } catch {}
+    }
+    if (typeof data.snapDist === "number" && Number.isFinite(data.snapDist) && window.HkSnap?.setSnapDist) {
+      window.HkSnap.setSnapDist(Math.max(4, Math.min(16, Math.round(data.snapDist))));
+    }
+    if (data.linkFocusConfig && typeof data.linkFocusConfig === "object" && window.HkLinkFocus?.setConfig) {
+      window.HkLinkFocus.setConfig(data.linkFocusConfig);
+    }
+    if (typeof _syncConfigUI === "function") _syncConfigUI();
+    return true;
+  }
+  function _downloadPluginConfig() {
+    try {
+      const payload = JSON.stringify(_buildConfigExport(), null, 2);
+      const blob = new Blob([payload], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url, a.download = "majordomo-config.json", a.style.display = "none";
+      document.body.appendChild(a), a.click(), a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      k2(_("configExported") + " ✓", "success");
+    } catch {
+      k2(_("configImportInvalid"), "error");
+    }
+  }
+  function _triggerConfigImport() {
+    const inp = document.createElement("input");
+    inp.type = "file", inp.accept = ".json,application/json", inp.style.display = "none";
+    inp.addEventListener("change", () => {
+      const file = inp.files && inp.files[0];
+      inp.remove();
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const ok = _applyConfigImport(String(reader.result || ""));
+        k2(_(ok ? "configImported" : "configImportInvalid") + (ok ? " ✓" : ""), ok ? "success" : "error");
+      };
+      reader.onerror = () => k2(_("configImportInvalid"), "error");
+      reader.readAsText(file);
+    });
+    document.body.appendChild(inp), inp.click();
+  }
+  window.HkMenuBridge.exportConfig = _buildConfigExport;
+  window.HkMenuBridge.importConfig = _applyConfigImport;
   function _e(i) {
     var a;
-    if (A.length < 1 || A.length < 2 && i !== "size-min") return;
+    const minNeed = i === "size-min" ? 1 : (i === "distribute-h" || i === "distribute-v") ? 3 : 2;
+    if (A.length < minNeed) return;
     X2();
     const t = (a = window.app) == null ? void 0 : a.canvas;
     if (!t) return;
@@ -2250,9 +2637,10 @@ function D0() {
         const p = document.createElement("div");
         p.style.cssText = `
                     position: fixed;
-                    background: rgba(74, 144, 226, 0.3);
-                    border: 2px dashed rgba(74, 144, 226, 0.7);
-                    border-radius: 4px;
+                    background: rgba(139, 195, 243, 0.16);
+                    border: 1.5px dashed rgba(139, 195, 243, 0.82);
+                    border-radius: 8px;
+                    box-shadow: 0 0 14px rgba(139, 195, 243, 0.22), inset 0 0 10px rgba(139, 195, 243, 0.08);
                     z-index: 999;
                     pointer-events: none;
                     transition: all 0.2s ease;
@@ -2405,7 +2793,7 @@ function D0() {
     if (_cRedoBtn) _cRedoBtn.disabled = _cRedoStack.length === 0;
   }
   function g0(i, t) {
-    if (t.length < 2) return [];
+    if (t.length < 1 || (t.length < 2 && i !== "size-min")) return [];
     const o = [], a = _mn(t.map((d) => d.pos[0])), l = _mx(t.map((d) => d.pos[0] + _ns(d).width)), c = _mn(t.map((d) => d.pos[1])), p = _mx(t.map((d) => d.pos[1] + _ns(d).height));
     switch (i) {
       case "left":
@@ -2505,11 +2893,16 @@ function D0() {
           return !!n && !!h;
         });
         if (r2.length < 2) break;
-        const h2 = _mn(r2.map((e) => e.pos && (Array.isArray(e.pos) || e.pos.length !== void 0) ? e.pos[0] : e.position && (Array.isArray(e.position) || e.position.length !== void 0) ? e.position[0] : typeof e.x == "number" ? e.x : 0)), r = _mn(r2.map((e) => e.pos && (Array.isArray(e.pos) || e.pos.length !== void 0) ? e.pos[1] : e.position && (Array.isArray(e.position) || e.position.length !== void 0) ? e.position[1] : typeof e.y == "number" ? e.y : 0)), L = r2.map((e) => ({
-          ...e,
-          pos: e.pos ? [...e.pos] : [e.x || 0, e.y || 0],
-          _calculatedSize: e.size && _arrLike(e.size) ? [e.size[0], e.size[1]] : [e.width || 150, e.height || 100]
-        })), Y = q2(L), M = G2(L, Y), m = _alignGap, C = _alignGap, z = 0, P = {};
+        const h2 = _mn(r2.map((e) => e.pos && (Array.isArray(e.pos) || e.pos.length !== void 0) ? e.pos[0] : e.position && (Array.isArray(e.position) || e.position.length !== void 0) ? e.position[0] : typeof e.x == "number" ? e.x : 0)), r = _mn(r2.map((e) => e.pos && (Array.isArray(e.pos) || e.pos.length !== void 0) ? e.pos[1] : e.position && (Array.isArray(e.position) || e.position.length !== void 0) ? e.position[1] : typeof e.y == "number" ? e.y : 0)), L = r2.map((e) => {
+          const _s = _ns(e);
+          return {
+            id: e.id,
+            inputs: e.inputs,
+            outputs: e.outputs,
+            pos: e.pos ? [...e.pos] : [e.x || 0, e.y || 0],
+            _calculatedSize: [_s.width, _s.height]
+          };
+        }), Y = q2(L), M = G2(L, Y), m = _alignGap, C = _alignGap, z = 0, P = {};
         L.forEach((e) => {
           var n;
           if (e && e.id != null) {
@@ -2555,11 +2948,16 @@ function D0() {
           return !!n && !!h;
         });
         if (R.length < 2) break;
-        const Q = _mn(R.map((e) => e.pos && (Array.isArray(e.pos) || e.pos.length !== void 0) ? e.pos[0] : e.position && (Array.isArray(e.position) || e.position.length !== void 0) ? e.position[0] : typeof e.x == "number" ? e.x : 0)), l2 = _mn(R.map((e) => e.pos && (Array.isArray(e.pos) || e.pos.length !== void 0) ? e.pos[1] : e.position && (Array.isArray(e.position) || e.position.length !== void 0) ? e.position[1] : typeof e.y == "number" ? e.y : 0)), u2 = R.map((e) => ({
-          ...e,
-          pos: e.pos ? [...e.pos] : [e.x || 0, e.y || 0],
-          _calculatedSize: e.size && _arrLike(e.size) ? [e.size[0], e.size[1]] : [e.width || 150, e.height || 100]
-        })), j2 = q2(u2), m2 = G2(u2, j2), V2 = _alignGap, z2 = _alignGap, B2 = 0, t2 = {};
+        const Q = _mn(R.map((e) => e.pos && (Array.isArray(e.pos) || e.pos.length !== void 0) ? e.pos[0] : e.position && (Array.isArray(e.position) || e.position.length !== void 0) ? e.position[0] : typeof e.x == "number" ? e.x : 0)), l2 = _mn(R.map((e) => e.pos && (Array.isArray(e.pos) || e.pos.length !== void 0) ? e.pos[1] : e.position && (Array.isArray(e.position) || e.position.length !== void 0) ? e.position[1] : typeof e.y == "number" ? e.y : 0)), u2 = R.map((e) => {
+          const _s = _ns(e);
+          return {
+            id: e.id,
+            inputs: e.inputs,
+            outputs: e.outputs,
+            pos: e.pos ? [...e.pos] : [e.x || 0, e.y || 0],
+            _calculatedSize: [_s.width, _s.height]
+          };
+        }), j2 = q2(u2), m2 = G2(u2, j2), V2 = _alignGap, z2 = _alignGap, B2 = 0, t2 = {};
         u2.forEach((e) => {
           var n;
           if (e && e.id != null) {
@@ -2598,6 +2996,131 @@ function D0() {
           n && o.push(n);
         });
         break;
+      case "distribute-h": {
+        if (t.length < 3) break;
+        const dhTh = _nodeTitleH();
+        const dhItems = t.map((e) => {
+          const sz = _ns(e);
+          return { n: e, x1: e.pos[0], x2: e.pos[0] + sz.width, w: sz.width, y1: e.pos[1] - dhTh, y2: e.pos[1] + sz.height, bodyH: sz.height };
+        }).sort((a, b) => a.x1 - b.x1 || a.y1 - b.y1);
+        const cols = [];
+        dhItems.forEach((it) => {
+          let bestCol = null, bestOv = 0;
+          cols.forEach((col) => {
+            const yCollides = col.items.some((m) => it.y1 < m.y2 && it.y2 > m.y1);
+            if (yCollides) return;
+            const ov = Math.min(it.x2, col.maxX) - Math.max(it.x1, col.minX);
+            const minW = Math.min(it.w, col.maxX - col.minX);
+            if (ov >= 0.35 * minW && ov > bestOv) { bestOv = ov; bestCol = col; }
+          });
+          if (bestCol) {
+            bestCol.items.push(it);
+            bestCol.minX = Math.min(bestCol.minX, it.x1);
+            bestCol.maxX = Math.max(bestCol.maxX, it.x2);
+          } else {
+            cols.push({ items: [it], minX: it.x1, maxX: it.x2 });
+          }
+        });
+        const dhGroups = cols.length >= 2
+          ? cols.sort((a, b) => a.minX - b.minX)
+          : dhItems.map((it) => ({ items: [it], minX: it.x1, maxX: it.x2 }));
+        const dhFirst = dhGroups[0];
+        const dhLast = dhGroups[dhGroups.length - 1];
+        const dhSpan = dhLast.maxX - dhFirst.minX;
+        const dhSumW = dhGroups.reduce((acc, c) => acc + (c.maxX - c.minX), 0);
+        const dhMinGap = Math.max(0, _alignGap);
+        const dhRawGap = (dhSpan - dhSumW) / (dhGroups.length - 1);
+        const dhKeepLast = dhRawGap >= dhMinGap;
+        const dhGap = dhKeepLast ? dhRawGap : dhMinGap;
+        const dhMap = new Map();
+        let dhCur = dhFirst.minX;
+        dhGroups.forEach((col, ci) => {
+          const tgtX = ci === 0 ? dhFirst.minX : (ci === dhGroups.length - 1 && dhKeepLast ? dhLast.minX : dhCur);
+          const dx = tgtX - col.minX;
+          col.items.forEach((it) => {
+            dhMap.set(it.n, { x: it.x1 + dx, y: it.n.pos[1], width: it.w, height: it.bodyH });
+          });
+          dhCur = tgtX + (col.maxX - col.minX) + dhGap;
+        });
+        t.forEach((e) => { o.push(dhMap.get(e)); });
+        break;
+      }
+      case "distribute-v": {
+        if (t.length < 3) break;
+        const dvTh = _nodeTitleH();
+        const dvMinGap = Math.max(0, _alignGap);
+        const dvItems = t.map((e) => {
+          const sz = _ns(e);
+          return { n: e, x1: e.pos[0], x2: e.pos[0] + sz.width, w: sz.width, y1: e.pos[1] - dvTh, y2: e.pos[1] + sz.height, h: sz.height + dvTh, bodyH: sz.height };
+        }).sort((a, b) => a.x1 - b.x1 || a.y1 - b.y1);
+        // Group nodes sharing horizontal overlap into vertical columns so a tall node in
+        // another column (e.g. KSampler) never flings neighboring columns' nodes far below.
+        const vCols = [];
+        dvItems.forEach((it) => {
+          let bestCol = null, bestOv = 0;
+          vCols.forEach((col) => {
+            const ov = Math.min(it.x2, col.maxX) - Math.max(it.x1, col.minX);
+            const minW = Math.min(it.w, col.maxX - col.minX);
+            if (ov >= 0.35 * minW && ov > bestOv) { bestOv = ov; bestCol = col; }
+          });
+          if (bestCol) {
+            bestCol.items.push(it);
+            bestCol.minX = Math.min(bestCol.minX, it.x1);
+            bestCol.maxX = Math.max(bestCol.maxX, it.x2);
+          } else {
+            vCols.push({ items: [it], minX: it.x1, maxX: it.x2 });
+          }
+        });
+        const maxColSize = vCols.reduce((mx, c) => (c.items.length > mx ? c.items.length : mx), 0);
+        const dvMap = new Map();
+        const distList = (list) => {
+          const sorted = [...list].sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
+          if (sorted.length === 1) {
+            const it = sorted[0];
+            dvMap.set(it.n, { x: it.x1, y: it.n.pos[1], width: it.w, height: it.bodyH });
+            return;
+          }
+          const first = sorted[0], last = sorted[sorted.length - 1];
+          const span = last.y2 - first.y1;
+          const sumH = sorted.reduce((acc, it) => acc + it.h, 0);
+          const rawGap = (span - sumH) / (sorted.length - 1);
+          const keepLast = rawGap >= dvMinGap;
+          const gap = keepLast ? rawGap : dvMinGap;
+          let curTop = first.y1;
+          sorted.forEach((it, idx) => {
+            const tgtTop = idx === 0 ? first.y1 : (idx === sorted.length - 1 && keepLast ? last.y1 : curTop);
+            dvMap.set(it.n, { x: it.x1, y: tgtTop + dvTh, width: it.w, height: it.bodyH });
+            curTop = tgtTop + it.h + gap;
+          });
+        };
+        if (vCols.length === 1 || maxColSize === 1) {
+          distList(dvItems);
+        } else {
+          vCols.forEach((col) => distList(col.items));
+        }
+        t.forEach((e) => { o.push(dvMap.get(e)); });
+        // Cross-column vertical collision safety pass for ragged partially-overlapping X edges
+        if (o.length >= 2) {
+          const ordY = o.map((_, idx) => idx).sort((ia, ib) => o[ia].y - o[ib].y || o[ia].x - o[ib].x);
+          for (let pass = 0; pass < 6; pass++) {
+            let moved = false;
+            for (let aIdx = 0; aIdx < ordY.length; aIdx++) {
+              const ra = o[ordY[aIdx]];
+              const ax1 = ra.x, ax2 = ra.x + ra.width;
+              for (let bIdx = aIdx + 1; bIdx < ordY.length; bIdx++) {
+                const rb = o[ordY[bIdx]];
+                const bx1 = rb.x, bx2 = rb.x + rb.width;
+                if (ax1 < bx2 && ax2 > bx1) {
+                  const needY = ra.y + ra.height + dvTh + dvMinGap;
+                  if (rb.y < needY - 0.01) { rb.y = needY; moved = true; }
+                }
+              }
+            }
+            if (!moved) break;
+          }
+        }
+        break;
+      }
       case "width-max":
       case "width-min":
       case "height-max":
@@ -2641,6 +3164,46 @@ function D0() {
             height: q
           });
         });
+        if (o.length >= 2) {
+          const szGap = Math.max(0, _alignGap);
+          const szTh = _nodeTitleH();
+          const doX = i === "width-max" || i === "width-min" || i === "size-max" || i === "size-min";
+          const doY = i === "height-max" || i === "height-min" || i === "size-max" || i === "size-min";
+          const ordX = o.map((_, idx) => idx).sort((ia, ib) => o[ia].x - o[ib].x || o[ia].y - o[ib].y);
+          const ordY = o.map((_, idx) => idx).sort((ia, ib) => o[ia].y - o[ib].y || o[ia].x - o[ib].x);
+          for (let pass = 0; pass < 8; pass++) {
+            let moved = false;
+            if (doX) {
+              for (let aIdx = 0; aIdx < ordX.length; aIdx++) {
+                const ra = o[ordX[aIdx]];
+                const ay1 = ra.y - szTh, ay2 = ra.y + ra.height;
+                for (let bIdx = aIdx + 1; bIdx < ordX.length; bIdx++) {
+                  const rb = o[ordX[bIdx]];
+                  const by1 = rb.y - szTh, by2 = rb.y + rb.height;
+                  if (ay1 < by2 && ay2 > by1) {
+                    const needX = ra.x + ra.width + szGap;
+                    if (rb.x < needX - 0.01) { rb.x = needX; moved = true; }
+                  }
+                }
+              }
+            }
+            if (doY) {
+              for (let aIdx = 0; aIdx < ordY.length; aIdx++) {
+                const ra = o[ordY[aIdx]];
+                const ax1 = ra.x, ax2 = ra.x + ra.width;
+                for (let bIdx = aIdx + 1; bIdx < ordY.length; bIdx++) {
+                  const rb = o[ordY[bIdx]];
+                  const bx1 = rb.x, bx2 = rb.x + rb.width;
+                  if (ax1 < bx2 && ax2 > bx1) {
+                    const needY = ra.y + ra.height + szTh + szGap;
+                    if (rb.y < needY - 0.01) { rb.y = needY; moved = true; }
+                  }
+                }
+              }
+            }
+            if (!moved) break;
+          }
+        }
         break;
     }
     return o;
@@ -2655,20 +3218,24 @@ function D0() {
     });
     const a = A.length > 1;
     a || X2(), T && T.classList.toggle("hk-has-selection", a);
+    const _btnDisabled = (p) => {
+      const ty = p.dataset.alignmentType;
+      if (ty === "size-min") return A.length < 1;
+      if (ty === "distribute-h" || ty === "distribute-v") return A.length < 3;
+      return !a;
+    };
     const l = H == null ? void 0 : H.querySelectorAll(".hk-button");
-    l == null || l.forEach((p) => {
-      const d = p.dataset.alignmentType === "size-min";
-      p.disabled = d ? A.length < 1 : !a;
-    });
+    l == null || l.forEach((p) => { p.disabled = _btnDisabled(p); });
     const ap = document.querySelector(".hk-align-popup");
     ap && ap.classList.contains("visible") && ap.querySelectorAll(".hk-button").forEach((p) => {
-      const d = p.dataset.alignmentType === "size-min";
-      p.disabled = d ? A.length < 1 : !a;
+      p.disabled = _btnDisabled(p);
     });
     // 组操作按钮跟随"是否有选中的组"（L2）
     const _grpOk = L2 && L2.length > 0;
     if (_grpMuteBtn) _grpMuteBtn.disabled = !_grpOk;
     if (_grpBypassBtn) _grpBypassBtn.disabled = !_grpOk;
+    const _fitBtn = ap ? ap.querySelector(".hk-fit-group-btn") : null;
+    if (_fitBtn) _fitBtn.disabled = !_grpOk;
   }
   function q2(i) {
     const t = {}, o = i.filter((a) => a && a.id !== void 0 && a.id !== null);
@@ -2751,11 +3318,15 @@ function D0() {
   }
   function y2(i) {
     var t, o, a, l, c;
+    if ((i === "distribute-h" || i === "distribute-v") && A.length < 3) {
+      k2(_("needThreeNodes"), "warning");
+      return;
+    }
     if (A.length < 1 || A.length < 2 && i !== "size-min") {
       k2(_("needTwoNodes"), "warning");
       return;
     }
-    const _posAligns = ["left", "right", "top", "bottom", "height-center", "width-center"];
+    const _posAligns = ["left", "right", "top", "bottom", "height-center", "width-center", "distribute-h", "distribute-v"];
     if (_posAligns.includes(i)) {
       try {
         // 坐标非有限的节点（pos=[]、NaN/Infinity——坏工作流/坏插件）会让 g0 的
@@ -2787,58 +3358,25 @@ function D0() {
     if (i === "horizontal-flow") { x0(); return; }
     if (i === "vertical-flow") { C0(); return; }
     try {
-      const x = _mx(A.map((f) => _ns(f).width)), k = _mn(A.map((f) => _ns(f).width)), N = _mx(A.map((f) => _ns(f).height)), X = _mn(A.map((f) => _ns(f).height));
-      const _snap = _hkSnapshot(A);
-      switch (i) {
-        // size 与 pos 同为 Float64Array 视图：逐元素写会被前端打回，全部整组赋值（F1）
-        case "width-max":
-          A.forEach((r) => { r.size && (r.size = [x, r.size[1]]); });
-          break;
-        case "width-min":
-          A.forEach((r) => { r.size && (r.size = [k, r.size[1]]); });
-          break;
-        case "height-max":
-          A.forEach((r) => { r.size && (r.size = [r.size[0], N]); });
-          break;
-        case "height-min":
-          A.forEach((r) => {
-            if (r.size) {
-              const L = T2.get(r) || r.computeSize;
-              let q2h = X;
-              if (L)
-                try {
-                  // Third-party computeSize() may throw or return garbage — guard
-                  // like g0 does, falling back to the batch min real height (F4)
-                  const Y = L.call(r);
-                  if (Y && Y.length >= 2 && Number.isFinite(Y[1])) q2h = Math.max(X, Y[1]);
-                } catch {}
-              r.size = [r.size[0], q2h];
-            }
-          });
-          break;
-        case "size-max":
-          A.forEach((r) => { r.size && (r.size = [x, N]); });
-          break;
-        case "size-min":
-          A.forEach((r) => {
-            if (r.size) {
-              const L = T2.get(r) || r.computeSize;
-              if (L)
-                try {
-                  // Same guard as g0: throw / null / non-finite returns leave the
-                  // node's size untouched instead of killing the whole loop (F4)
-                  const Y = L.call(r);
-                  if (Y && Y.length >= 2 && Number.isFinite(Y[0]) && Number.isFinite(Y[1]))
-                    r.size = [Math.max(1, Y[0]), Math.max(1, Y[1])];
-                } catch {}
-            }
-          });
-          break;
-      }
-      _hkPushUndo(_snap);
-      try {
-        (o = (t = window.app) == null ? void 0 : t.canvas) != null && o.setDirtyCanvas ? window.app.canvas.setDirtyCanvas(!0, !0) : (l = (a = window.app) == null ? void 0 : a.graph) != null && l.setDirtyCanvas ? window.app.graph.setDirtyCanvas(!0, !0) : (c = window.app) != null && c.canvas && window.app.canvas.draw(!0, !0);
-      } catch {
+      const valid = A.filter((n) => n && n.pos && Number.isFinite(n.pos[0]) && Number.isFinite(n.pos[1]));
+      const results = g0(i, valid);
+      if (results && results.length > 0) {
+        const _snap = _hkSnapshot(valid);
+        results.forEach((res, idx) => {
+          const r = valid[idx];
+          if (!r || !res) return;
+          if (r.size && Number.isFinite(res.width) && Number.isFinite(res.height)) {
+            r.size = [res.width, res.height];
+          }
+          if (Number.isFinite(res.x) && Number.isFinite(res.y)) {
+            r.pos = [res.x, res.y], typeof r.x == "number" && (r.x = res.x), typeof r.y == "number" && (r.y = res.y);
+          }
+        });
+        _hkPushUndo(_snap);
+        try {
+          (o = (t = window.app) == null ? void 0 : t.canvas) != null && o.setDirtyCanvas ? window.app.canvas.setDirtyCanvas(!0, !0) : (l = (a = window.app) == null ? void 0 : a.graph) != null && l.setDirtyCanvas ? window.app.graph.setDirtyCanvas(!0, !0) : (c = window.app) != null && c.canvas && window.app.canvas.draw(!0, !0);
+        } catch {
+        }
       }
     } catch {
       k2(_("errorAlign"), "error");
@@ -2914,6 +3452,20 @@ function D0() {
   function x0() { _flowAlignment("horizontal"); }
   function C0() { _flowAlignment("vertical"); }
   let _veInitialized = !1;
+  let _selTimer = 0;
+  function _scheduleSelFallback(delay) {
+    if (_selTimer) clearTimeout(_selTimer);
+    _selTimer = setTimeout(_selFallback, delay);
+  }
+  function _selFallback() {
+    _selTimer = 0;
+    if (F2) {
+      $2();
+      _scheduleSelFallback(300);
+    } else {
+      _scheduleSelFallback(1000);
+    }
+  }
   function Ve() {
     var i;
     if (!((i = window.app) != null && i.canvas)) {
@@ -2931,67 +3483,34 @@ function D0() {
     document.addEventListener("keydown", (t) => {
       (t.ctrlKey || t.metaKey) && requestAnimationFrame($2);
     });
-    let _lastSelCheck = 0;
-    function _selFallback() {
-      if (F2) {
-        const now = performance.now();
-        if (now - _lastSelCheck > 300) {
-          _lastSelCheck = now;
-          $2();
-        }
-        requestAnimationFrame(_selFallback);
-      } else {
-        setTimeout(_selFallback, 1000);
-      }
-    }
-    requestAnimationFrame(_selFallback);
+    _scheduleSelFallback(F2 ? 300 : 1000);
   }
-  function _isVisibleModal(m) {
-    if (!m || (m.closest && m.closest(".hk-wrapper, .hk-panel, .hk-lf-popover, .hk-cp-pop, .hk-mini-dialog"))) return !1;
-    if (m.hidden || (m.getAttribute && m.getAttribute("aria-hidden") === "true")) return !1;
-    if (m.style && (m.style.display === "none" || m.style.visibility === "hidden")) return !1;
-    if (typeof window.getComputedStyle == "function") {
-      const cs = window.getComputedStyle(m);
-      if (cs && (cs.display === "none" || cs.visibility === "hidden")) return !1;
-    }
-    if (typeof m.getBoundingClientRect == "function") {
-      const r = m.getBoundingClientRect();
-      if (r && r.width === 0 && r.height === 0) return !1;
-    }
-    return !0;
-  }
-  function _hasVisibleExternalModal(_t) {
-    if (_t && _t.closest && _t.closest(".hk-wrapper, .hk-mini-dialog")) return !1;
-    const hit = _t && _t.closest ? _t.closest('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask') : null;
-    if (hit && _isVisibleModal(hit)) return !0;
-    const list = document.querySelectorAll ? document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask') : null;
-    if (list) for (let k = 0; k < list.length; k++) if (_isVisibleModal(list[k])) return !0;
-    return !1;
+  function _getShortcutSetting(id, fallback) {
+    try {
+      const v = V0.ui?.settings?.getSettingValue?.(id);
+      if (typeof v === "string") return v;
+    } catch {}
+    return fallback;
   }
   function w0(i) {
-    if (_hasVisibleExternalModal(i.target)) return;
+    if (hasOpenExternalModal(i.target)) return;
     if (i.key === "Escape") {
       F2 && (i.preventDefault(), l0());
       return;
     }
-    if (F2 && i.altKey && !i.ctrlKey && !i.metaKey) {
-      const _el = i.target;
-      if (_el && (_el.tagName === "INPUT" || _el.tagName === "TEXTAREA" || _el.isContentEditable)) return;
-      const _k = i.key.toLowerCase();
-      if (_k === "u") {
-        // Dedicated shortcut (R4): Ctrl+Z stays ComfyUI's own undo; Alt+U/Alt+Shift+U
-        // drive the alignment undo/redo while the panel is open. Not Alt+Z (NVIDIA
-        // overlay) or Alt+R (AMD overlay).
-        if (i.shiftKey) {
-          if (_hkRedoStack.length > 0) i.preventDefault(), _hkRedo();
-        } else if (_hkUndoStack.length > 0) i.preventDefault(), _hkUndo();
+    const _el = i.target;
+    if (_el && (_el.tagName === "INPUT" || _el.tagName === "TEXTAREA" || _el.isContentEditable)) return;
+    if (F2) {
+      if (matchShortcut(i, _getShortcutSetting(SETTING_SHORTCUT_REDO, DEFAULT_SHORTCUT_REDO), DEFAULT_SHORTCUT_REDO)) {
+        if (_hkRedoStack.length > 0) i.preventDefault(), _hkRedo();
+        return;
+      }
+      if (matchShortcut(i, _getShortcutSetting(SETTING_SHORTCUT_UNDO, DEFAULT_SHORTCUT_UNDO), DEFAULT_SHORTCUT_UNDO)) {
+        if (_hkUndoStack.length > 0) i.preventDefault(), _hkUndo();
         return;
       }
     }
-    if (i.altKey && !i.ctrlKey && !i.metaKey && !i.shiftKey && (i.key === "v" || i.key === "V")) {
-      if (i.repeat) return;
-      const _el = i.target;
-      if (_el && (_el.tagName === "INPUT" || _el.tagName === "TEXTAREA" || _el.isContentEditable)) return;
+    if (!i.repeat && matchShortcut(i, _getShortcutSetting(SETTING_SHORTCUT_PANEL, DEFAULT_SHORTCUT_PANEL), DEFAULT_SHORTCUT_PANEL)) {
       i.preventDefault(), pe();
     }
   }

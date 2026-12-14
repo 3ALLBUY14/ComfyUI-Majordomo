@@ -20,9 +20,12 @@ const window = {
   LiteGraph: { LGraphGroup: Group, GROUP_TEXT_SIZE: 20 },
   app: { graph, canvas: { graph, setDirty() { redraws++; } } },
 };
-const source = readFileSync(new URL('../js/group.js', import.meta.url), 'utf8');
-vm.runInNewContext(source.replace(/^export .*;$/m, ''), { window, console });
-const { setGroupFontSize } = window.HkGroups;
+const sharedSource = readFileSync(new URL('../js/shared.js', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
+const source = readFileSync(new URL('../js/group.js', import.meta.url), 'utf8')
+  .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, '')
+  .replace(/^export .*;$/m, '');
+vm.runInNewContext(sharedSource + '\n' + source, { window, console });
+const { setGroupFontSize, fitGroupToNodes } = window.HkGroups;
 const group = new Group();
 const other = new Group(30);
 other.selected = false;
@@ -78,4 +81,39 @@ window.app.canvas.graph = { _groups: [restored], _nodes: [] };
 setGroupFontSize(20);
 checkAnchors(restored, headerBottom, bottom);
 assert.equal(group.font_size, 94);
-console.log('Group font anchor checks passed');
+
+// fitGroupToNodes：紧贴组内节点、保留字号/颜色且不移动节点；空组安全跳过。
+{
+  const fitGrp = new Group(30);
+  fitGrp.id = 99;
+  fitGrp.title = 'Prompt Block';
+  fitGrp.color = '#3b82f6';
+  fitGrp._bounding = new Float32Array([0, 0, 1200, 900]);
+  fitGrp._pos = fitGrp._bounding.subarray(0, 2);
+  fitGrp._size = fitGrp._bounding.subarray(2);
+  fitGrp.selected = true;
+  const n1 = { pos: [200, 260], size: [180, 100] };
+  const n2 = { pos: [440, 320], size: [220, 140] };
+  const emptyGrp = new Group(20);
+  emptyGrp.id = 100;
+  emptyGrp._bounding = new Float32Array([1500, 1500, 300, 200]);
+  emptyGrp._pos = emptyGrp._bounding.subarray(0, 2);
+  emptyGrp._size = emptyGrp._bounding.subarray(2);
+  emptyGrp.selected = true;
+  window.app.canvas.graph = { _groups: [fitGrp, emptyGrp], _nodes: [n1, n2] };
+
+  const count = fitGroupToNodes();
+  assert.equal(count, 1, '仅包含节点的分组应被重算贴合，空组应跳过');
+  // Expected: minX=200, minY=260-30=230, maxX=660, maxY=460; pad=10, titleH=30*1.4=42
+  assert.equal(fitGrp._pos[0], 190, '分组左边界应紧贴 minX - PAD');
+  assert.equal(fitGrp._pos[1], 230 - 10 - 42, '分组顶边界应留出 PAD + titleHeight');
+  assert.equal(fitGrp._size[0], (660 - 200) + 20, '分组宽度应紧贴节点宽 + 2*PAD');
+  assert.equal(fitGrp._size[1], (460 - 230) + 20 + 42, '分组高度应紧贴节点高 + 2*PAD + titleHeight');
+  assert.equal(fitGrp.font_size, 30, '重算贴合不得改动原字号');
+  assert.equal(fitGrp.color, '#3b82f6', '重算贴合不得改动原颜色');
+  assert.deepEqual(n1.pos, [200, 260], '节点位置不得移动');
+  assert.deepEqual(n2.pos, [440, 320], '节点位置不得移动');
+  assert.deepEqual([...emptyGrp._bounding], [1500, 1500, 300, 200], '空组边界必须保持不变');
+}
+
+console.log('Group font anchor & fitGroupToNodes checks passed');

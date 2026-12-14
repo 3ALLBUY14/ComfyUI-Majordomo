@@ -12,6 +12,10 @@ const src = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "..", "js", "link_focus.js"),
   "utf8"
 );
+const sharedSrc = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "..", "js", "shared.js"),
+  "utf8"
+).replace(/^export\s+/gm, "");
 
 function createFakeCtx() {
   const ops = [];
@@ -226,10 +230,12 @@ function createHarness() {
     createElement: makeFakeEl,
   };
 
-  const body = src.replace(/^import\s+\{[^}]*\}\s+from\s+["'][^"']+["'];?\s*$/m, "");
+  const body = src.replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "");
+  const sharedBundle = `const __hkShared = (() => {\n${sharedSrc}\nreturn { HK_UI_SELECTOR, detectLocale, isVisibleExternalModalEl, hasOpenExternalModal, matchShortcut, formatShortcut, createShortcutRecorderSettingType };\n})();\nconst { HK_UI_SELECTOR: _LF_UI_SEL, detectLocale, isVisibleExternalModalEl: _sharedVisibleModalEl, hasOpenExternalModal: _sharedOpenExternalModal, matchShortcut, formatShortcut, createShortcutRecorderSettingType } = __hkShared;\n`;
   const exported = new Function(
     "app", "window", "document", "localStorage", "requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout",
-    body +
+    sharedBundle +
+      body +
       "\nreturn { LINK_PALETTE, PALETTE_PRESETS, DEFAULT_CONFIG, state, sanitizeConfig, getActivePalette, getSystemLinkModes, getSystemLinkRenderMode, setSystemLinkRenderMode, shouldShowBadge, readMainPanelOpacity, collectSelection, buildFocusData, resolveFocusColor, computeLinkArrows, computeLinkMidpoint, computeSidePopoverPos, collectFallbackSlotEndpoints, toggleEnabled, updateConfig };"
   )(
     app,
@@ -795,6 +801,63 @@ assert.equal(h.state.config.indicator, "arrow");
 
   h.setSystemLinkRenderMode(modes.spline);
   assert.equal(h.getSystemLinkRenderMode(), 2);
+}
+
+// 15) Flow-animation prepareFrame cache hit & instant invalidation on selection/topology/config changes
+{
+  const g = makeGraph({
+    nodes: [{ id: 1, pos: [0, 0] }, { id: 2, pos: [240, 0] }, { id: 3, pos: [480, 0] }],
+    edges: [[1, 2], [2, 3]],
+  });
+  const c = h.fakeCanvas;
+  c.graph = g;
+  c.selected_nodes = { 2: g.byId.get(2) };
+  c.selectedItems = new Set([g.byId.get(2)]);
+  if (!h.state.enabled) h.toggleEnabled(false);
+  h.updateConfig({ indicator: "flow", depth: 1 });
+
+  const buildsBefore = h.state._focusBuilds;
+  c.drawFrontCanvas();
+  c.drawFrontCanvas();
+  c.drawFrontCanvas();
+  c.drawFrontCanvas();
+  assert.equal(h.state._focusBuilds, buildsBefore + 1, "同一选区与图拓扑连续 4 帧流动重绘应仅执行 1 次 buildFocusData");
+
+  // Mutating selection invalidates cache immediately
+  c.selected_nodes = { 1: g.byId.get(1) };
+  c.selectedItems = new Set([g.byId.get(1)]);
+  c.drawFrontCanvas();
+  assert.equal(h.state._focusBuilds, buildsBefore + 2, "切换选中节点应立即失效并重建聚焦缓存");
+
+  // Mutating link topology (adding a link) invalidates cache even without _version
+  g.links[99] = { id: 99, origin_id: 1, origin_slot: 0, target_id: 3, target_slot: 0, type: "IMAGE" };
+  c.drawFrontCanvas();
+  assert.equal(h.state._focusBuilds, buildsBefore + 3, "连线拓扑变化应立即失效聚焦缓存");
+
+  // Updating config invalidates cache
+  h.updateConfig({ depth: 2 });
+  c.drawFrontCanvas();
+  assert.equal(h.state._focusBuilds, buildsBefore + 4, "配置变化应立即失效聚焦缓存");
+
+  // 16) Custom shortcut setting (Hk.Shortcut.ToggleLinkFocus)
+  const fireKey = (ev) => {
+    const e = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, repeat: false, target: null, preventDefault() {}, stopImmediatePropagation() {}, ...ev };
+    for (const fn of h.docListeners.get("keydown") || []) fn(e);
+  };
+  h.app.ui.settings.setSettingValue("Hk.Shortcut.ToggleLinkFocus", "Alt+K");
+  const curOn = h.state.enabled;
+  fireKey({ altKey: true, key: "l" });
+  assert.equal(h.state.enabled, curOn, "改绑后旧 Alt+L 不应再生效");
+  fireKey({ altKey: true, key: "k" });
+  assert.equal(h.state.enabled, !curOn, "自定义 Alt+K 应切换连线聚焦");
+
+  h.app.ui.settings.setSettingValue("Hk.Shortcut.ToggleLinkFocus", "");
+  const cur2 = h.state.enabled;
+  fireKey({ altKey: true, key: "k" });
+  assert.equal(h.state.enabled, cur2, "置空后连线聚焦快捷键应禁用");
+
+  h.app.ui.settings.setSettingValue("Hk.Shortcut.ToggleLinkFocus", "Alt+L");
+  h.updateConfig({ ...h.DEFAULT_CONFIG });
 }
 
 console.log("link-focus-check: all assertions passed");

@@ -32,9 +32,20 @@
 // =============================================================================
 
 import { app } from "../../scripts/app.js";
+import {
+  HK_UI_SELECTOR as _LF_UI_SEL,
+  detectLocale,
+  isVisibleExternalModalEl as _sharedVisibleModalEl,
+  hasOpenExternalModal as _sharedOpenExternalModal,
+  matchShortcut,
+  formatShortcut,
+  createShortcutRecorderSettingType,
+} from "./shared.js";
 
 const SETTING_ENABLED = "Hk.LinkFocus.Enabled";
 const SETTING_CONFIG = "Hk.LinkFocus.Config";
+const SETTING_SHORTCUT_TOGGLE = "Hk.Shortcut.ToggleLinkFocus";
+const DEFAULT_SHORTCUT_TOGGLE = "Alt+L";
 const STORAGE_ENABLED = "hk-link-focus-enabled";
 const STORAGE_CONFIG = "hk-link-focus-config";
 const BRAND = "#8BC3F3";
@@ -120,10 +131,15 @@ const ICON_SVG_OFF = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height=
 const ICON_SVG_ON = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.3 11.4C11.5 10.5 12.2 6 16.9 6" stroke="#00E5FF"/><path d="M7.3 12H16.9" stroke="#FFD166"/><path d="M7.3 12.6C11.5 13.5 12.2 18 16.9 18" stroke="#FF6B6B"/><circle cx="5" cy="12" r="2.4" fill="#8BC3F3" stroke="#FFFFFF" stroke-width="1.3"/><circle cx="19" cy="6" r="2.1" fill="#00E5FF" stroke="#0B0E14" stroke-width="1"/><circle cx="19" cy="12" r="2.1" fill="#FFD166" stroke="#0B0E14" stroke-width="1"/><circle cx="19" cy="18" r="2.1" fill="#FF6B6B" stroke="#0B0E14" stroke-width="1"/></svg>`;
 
 function linkFocusLang() {
+  return detectLocale({ app });
+}
+
+function getLinkFocusShortcut() {
   try {
-    if (localStorage.getItem("hk-lang") === "zh") return "zh";
+    const v = app.ui?.settings?.getSettingValue?.(SETTING_SHORTCUT_TOGGLE);
+    if (typeof v === "string") return v;
   } catch {}
-  return "en";
+  return DEFAULT_SHORTCUT_TOGGLE;
 }
 
 function clamp(v, lo, hi, fallback) {
@@ -199,6 +215,7 @@ const state = {
   popoverVisible: false,
   popoverAnchor: null,
   popoverTab: "rules", // "rules" | "effects"
+  _tipEl: null,
   _panelOpacity: 0.85,
   _panelObserver: null,
   _panelCallbacks: [],
@@ -208,7 +225,14 @@ const state = {
   _flowLastTs: 0,
   _flowPhase: 0,
   _lastFrameHadFocus: false,
+  _configVersion: 0,
+  _focusCache: null,
+  _focusBuilds: 0,
 };
+
+function invalidateFocusCache() {
+  state._focusCache = null;
+}
 
 let _frame = null;
 
@@ -1253,9 +1277,52 @@ function ensureFlowLoop() {
 
 // ── Frame snapshot preparation ───────────────────────────────────────────────
 
+function computeFocusCacheKey(graph, selNodes, extraLinkIds, configVersion) {
+  const nodeIds = [];
+  for (const n of selNodes) {
+    const id = normalizeId(n?.id);
+    if (id != null) nodeIds.push(id);
+  }
+  nodeIds.sort(compareIds);
+
+  const extraIds = [];
+  for (const id of extraLinkIds) {
+    const nid = normalizeId(id);
+    if (nid != null) extraIds.push(nid);
+  }
+  extraIds.sort(compareIds);
+
+  const links = graph?.links;
+  let linkCount = 0;
+  let topoHash = 2166136261;
+  const mix = (n) => {
+    topoHash ^= n & 0xffffffff;
+    topoHash = Math.imul(topoHash, 16777619) >>> 0;
+  };
+  if (links) {
+    const iter = links instanceof Map ? links.values() : Object.values(links);
+    for (const l of iter) {
+      if (!l) continue;
+      linkCount++;
+      mix(Number(l.id) || 0);
+      mix(Number(l.origin_id) || 0);
+      mix(Number(l.target_id) || 0);
+      mix((Number(l.origin_slot) || 0) * 31 + (Number(l.target_slot) || 0));
+      if (typeof l.type === "string" && l.type.length) {
+        mix(l.type.charCodeAt(0) * 131 + l.type.length);
+      }
+    }
+  }
+  const nCount = Array.isArray(graph?._nodes) ? graph._nodes.length : 0;
+  const rCount = graph?.reroutes instanceof Map ? graph.reroutes.size : (graph?.reroutes ? Object.keys(graph.reroutes).length : 0);
+  const gVer = Number.isFinite(graph?._version) ? graph._version : -1;
+  return `${configVersion}|${gVer}|${nCount}|${linkCount}|${rCount}|${topoHash}|N:${nodeIds.join(",")}|L:${extraIds.join(",")}`;
+}
+
 function prepareFrame(canvas) {
   if (!state.enabled || !canvas || !canvas.graph) {
     state._lastFrameHadFocus = false;
+    state._focusCache = null;
     return null;
   }
   const graph = canvas.graph;
@@ -1265,10 +1332,19 @@ function prepareFrame(canvas) {
   }
   if (sel.nodes.size === 0 && sel.extraLinkIds.size === 0) {
     state._lastFrameHadFocus = false;
+    state._focusCache = null;
     return null;
   }
   const cfg = state.config;
-  const data = buildFocusData(graph, sel.nodes, sel.extraLinkIds, cfg, canvas);
+  const cacheKey = computeFocusCacheKey(graph, sel.nodes, sel.extraLinkIds, state._configVersion);
+  let data;
+  if (state._focusCache && state._focusCache.graph === graph && state._focusCache.key === cacheKey) {
+    data = state._focusCache.data;
+  } else {
+    data = buildFocusData(graph, sel.nodes, sel.extraLinkIds, cfg, canvas);
+    state._focusBuilds++;
+    state._focusCache = { graph, key: cacheKey, data };
+  }
   state._lastFrameHadFocus = data.colorByLinkId.size > 0;
   if (cfg.indicator === "flow" && state._lastFrameHadFocus) {
     ensureFlowLoop();
@@ -1674,6 +1750,8 @@ function saveConfig() {
 
 function updateConfig(patch) {
   state.config = sanitizeConfig({ ...state.config, ...patch });
+  state._configVersion++;
+  invalidateFocusCache();
   saveConfig();
   if (state.config.indicator !== "flow") stopFlowLoop();
   updateStatusBadge();
@@ -1686,6 +1764,10 @@ function showToggleToast(enabled) {
   const msg = zh
     ? (enabled ? "连线彩色聚焦：已开启（右键按钮可自定义）" : "连线彩色聚焦：已关闭")
     : (enabled ? "Link Color Focus: ON (right-click icon to customize)" : "Link Color Focus: OFF");
+  if (window.HkMenuBridge && typeof window.HkMenuBridge.toast === "function") {
+    window.HkMenuBridge.toast(msg, enabled ? "success" : "info");
+    return;
+  }
   if (state._toastEl) {
     clearTimeout(state._toastTimer);
     state._toastEl.remove();
@@ -1693,20 +1775,22 @@ function showToggleToast(enabled) {
   }
   const el = document.createElement("div");
   el.textContent = msg;
+  el.translate = false;
+  el.setAttribute?.("translate", "no");
   el.style.cssText = `
     position: fixed;
-    top: 60px;
-    right: 12px;
-    background: rgba(20, 22, 28, ${Math.min(0.95, state._panelOpacity + 0.1)});
-    border: 1px solid ${enabled ? "rgba(139, 195, 243, 0.45)" : "rgba(255, 255, 255, 0.14)"};
-    backdrop-filter: blur(16px) saturate(1.2);
-    color: #fff;
+    top: 58px;
+    right: 14px;
+    background: rgba(20, 23, 31, ${Math.min(0.95, state._panelOpacity + 0.08)});
+    border: 1px solid ${enabled ? "rgba(139, 195, 243, 0.45)" : "rgba(139, 195, 243, 0.22)"};
+    backdrop-filter: blur(18px) saturate(1.25);
+    color: #F0F7FF;
     padding: 8px 14px;
-    border-radius: 8px;
-    z-index: 100015;
-    font-size: 13px;
+    border-radius: 10px;
+    z-index: 100030;
+    font-size: 12.5px;
     pointer-events: none;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45), 0 0 16px rgba(139, 195, 243, 0.12);
     opacity: 0;
     transform: translateX(14px);
     transition: opacity 0.2s ease, transform 0.2s ease;
@@ -1746,8 +1830,8 @@ function injectUIStyles() {
     }
     .hk-header-actions .hk-lf-wrap.hk-link-focus-on {
       background: rgba(139, 195, 243, 0.22);
-      border-color: rgba(0, 229, 255, 0.5);
-      box-shadow: 0 0 8px rgba(139, 195, 243, 0.32);
+      border-color: rgba(139, 195, 243, 0.55);
+      box-shadow: 0 0 10px rgba(139, 195, 243, 0.34);
     }
     .hk-header-actions .hk-link-focus-btn {
       background: transparent;
@@ -1790,14 +1874,15 @@ function injectUIStyles() {
       --hk-lf-opacity: 0.85;
       position: fixed;
       z-index: 100010;
-      width: 274px;
+      width: 282px;
       padding: 10px 12px;
-      border-radius: var(--hk-radius-xl, 12px);
+      border-radius: var(--hk-radius-xl, 14px);
       background: rgba(20, 22, 28, var(--hk-lf-opacity));
       border: 1px solid var(--hk-panel-border, rgba(139, 195, 243, 0.25));
       box-shadow:
-        0 20px 50px rgba(0, 0, 0, 0.5),
-        0 0 0 1px rgba(255, 255, 255, 0.04) inset,
+        0 20px 50px rgba(0, 0, 0, 0.52),
+        0 0 22px rgba(139, 195, 243, 0.08),
+        0 0 0 1px rgba(255, 255, 255, 0.03) inset,
         0 1px 0 rgba(255, 255, 255, 0.07) inset;
       backdrop-filter: blur(20px) saturate(1.2);
       -webkit-backdrop-filter: blur(20px) saturate(1.2);
@@ -1805,41 +1890,93 @@ function injectUIStyles() {
       font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
       font-size: 12px;
       user-select: none;
+      box-sizing: border-box;
+      overflow: hidden;
       transition: background 0.15s ease;
       display: none;
     }
-    .hk-lf-popover.hk-lf-open { display: block; }
+    .hk-lf-popover.hk-lf-open {
+      display: block;
+      animation: hk-lf-enter 0.2s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+    }
+    @keyframes hk-lf-enter {
+      0% { opacity: 0; transform: translateY(5px) scale(0.97); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .hk-lf-popover::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent 0%, rgba(139, 195, 243, 0.3) 20%, rgba(139, 195, 243, 0.62) 50%, rgba(139, 195, 243, 0.3) 80%, transparent 100%);
+      pointer-events: none;
+      z-index: 1;
+    }
+    .hk-lf-popover::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: var(--hk-radius-xl, 14px);
+      padding: 1px;
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.1) 0%, transparent 30%, transparent 70%, rgba(139, 195, 243, 0.1) 100%);
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+    }
     .hk-lf-pop-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 8px;
+      margin-bottom: 7px;
     }
     .hk-lf-pop-title {
       font-weight: 600;
-      font-size: 12.5px;
-      color: #F4F9FF;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+      font-size: 13px;
+      letter-spacing: 0.02em;
+      color: #F0F7FF;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
     }
-    .hk-lf-dots { display: inline-flex; gap: 2px; }
-    .hk-lf-dots i { width: 6px; height: 6px; border-radius: 50%; display: block; }
-    .hk-lf-pill-toggle {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 10px;
+    .hk-lf-dots { display: inline-flex; gap: 2.5px; }
+    .hk-lf-dots i { width: 6px; height: 6px; border-radius: 50%; display: block; box-shadow: 0 0 5px rgba(255, 255, 255, 0.25); }
+    .hk-lf-switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      padding: 0;
       border-radius: 999px;
-      border: 1px solid rgba(139, 195, 243, 0.35);
-      background: rgba(18, 21, 28, 0.86);
-      color: #D2DFEC;
+      border: 1px solid rgba(139, 195, 243, 0.28);
+      background: rgba(18, 21, 28, 0.9);
       cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
+      flex-shrink: 0;
     }
-    .hk-lf-pill-toggle.on {
-      background: linear-gradient(180deg, rgba(16, 48, 66, 0.92) 0%, rgba(12, 34, 48, 0.95) 100%);
-      border-color: rgba(0, 229, 255, 0.65);
-      color: #8CF3FF;
+    .hk-lf-switch::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: rgba(200, 214, 229, 0.78);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+      transition: transform 0.2s cubic-bezier(0.22, 0.61, 0.36, 1), background 0.2s ease, box-shadow 0.2s ease;
+    }
+    .hk-lf-switch:hover { border-color: rgba(139, 195, 243, 0.55); }
+    .hk-lf-switch.on {
+      background: linear-gradient(90deg, rgba(90, 159, 212, 0.42) 0%, rgba(139, 195, 243, 0.52) 100%);
+      border-color: rgba(139, 195, 243, 0.72);
+      box-shadow: 0 0 10px rgba(139, 195, 243, 0.3);
+    }
+    .hk-lf-switch.on::after {
+      transform: translateX(16px);
+      background: #FFFFFF;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4), 0 0 8px rgba(139, 195, 243, 0.75);
     }
     .hk-lf-tabs {
       display: grid;
@@ -1848,9 +1985,9 @@ function injectUIStyles() {
       background: linear-gradient(180deg, rgba(28, 31, 40, 0.84) 0%, rgba(18, 20, 26, 0.92) 100%);
       border: 1px solid rgba(139, 195, 243, 0.18);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
-      padding: 3px;
+      padding: 2.5px;
       border-radius: 8px;
-      margin-bottom: 9px;
+      margin-bottom: 7px;
     }
     .hk-lf-tabs button {
       border: 1px solid transparent;
@@ -1858,31 +1995,71 @@ function injectUIStyles() {
       color: #C2D0DF;
       font-size: 11.5px;
       font-weight: 500;
-      padding: 4px 6px;
-      border-radius: 5px;
+      padding: 4.5px 6px;
+      border-radius: 5.5px;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       transition: all 0.15s ease;
     }
     .hk-lf-tabs button:hover { color: #FFFFFF; background: rgba(255, 255, 255, 0.06); }
     .hk-lf-tabs button.active {
-      background: rgba(139, 195, 243, 0.28);
+      background: rgba(139, 195, 243, 0.26);
       border-color: rgba(139, 195, 243, 0.45);
       color: #FFFFFF;
       font-weight: 600;
     }
-    .hk-lf-row { margin-bottom: 7px; }
+    .hk-lf-group {
+      padding: 6px 7px 2px;
+      border-radius: 9px;
+      background: linear-gradient(145deg, rgba(32, 35, 45, 0.52) 0%, rgba(22, 25, 32, 0.66) 100%);
+      border: 1px solid rgba(139, 195, 243, 0.12);
+      margin-bottom: 6px;
+    }
+    .hk-lf-row { margin-bottom: 6px; }
+    .hk-lf-col { min-width: 0; }
     .hk-lf-label {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 4px;
-      color: #E6F0FA;
-      font-size: 11px;
-      font-weight: 500;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 0 6px rgba(0, 0, 0, 0.55);
+      margin-bottom: 3.5px;
+      color: rgba(240, 247, 255, 0.72);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .hk-lf-label > span:first-child {
+      display: inline-flex;
+      align-items: center;
+      gap: 4.5px;
+    }
+    .hk-lf-label > span:first-child::before {
+      content: '';
+      width: 2px;
+      height: 8.5px;
+      border-radius: 2px;
+      background: linear-gradient(180deg, #8BC3F3, #5A9FD4);
+      flex-shrink: 0;
+    }
+    .hk-lf-slider-card .hk-lf-label {
+      margin-bottom: 3px;
+    }
+    .hk-lf-slider-card .hk-lf-label > span:first-child::before {
+      display: none;
+    }
+    .hk-lf-custom-tag {
+      font-size: 9.5px;
+      font-weight: 600;
+      color: #8BC3F3;
+      background: rgba(139, 195, 243, 0.14);
+      border: 1px solid rgba(139, 195, 243, 0.32);
+      border-radius: 999px;
+      padding: 0.5px 6px;
     }
     .hk-lf-label span[data-val] {
-      color: #9DD2FF;
+      color: #8BC3F3;
+      font-size: 10.5px;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
     }
@@ -1891,29 +2068,54 @@ function injectUIStyles() {
       grid-auto-flow: column;
       grid-auto-columns: 1fr;
       gap: 3px;
-      background: linear-gradient(180deg, rgba(28, 31, 40, 0.84) 0%, rgba(18, 20, 26, 0.92) 100%);
-      border: 1px solid rgba(139, 195, 243, 0.16);
+      background: linear-gradient(180deg, rgba(26, 29, 38, 0.86) 0%, rgba(17, 19, 25, 0.94) 100%);
+      border: 1px solid rgba(139, 195, 243, 0.15);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), inset 0 -1px 0 rgba(0, 0, 0, 0.22);
       padding: 2.5px;
       border-radius: 7px;
     }
     .hk-lf-seg button {
+      min-height: 25px;
       border: 1px solid transparent;
       background: transparent;
       color: #C4D2E0;
       font-size: 11px;
       font-weight: 500;
-      padding: 4px 3px;
+      padding: 3.5px 4px;
       border-radius: 5px;
       cursor: pointer;
-      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      transition: all 0.15s cubic-bezier(0.22, 0.61, 0.36, 1);
     }
-    .hk-lf-seg button:hover { color: #FFFFFF; background: rgba(255, 255, 255, 0.07); }
+    .hk-lf-seg button:hover {
+      color: #FFFFFF;
+      background: rgba(139, 195, 243, 0.10);
+    }
     .hk-lf-seg button.active {
-      background: rgba(139, 195, 243, 0.30);
-      border-color: rgba(139, 195, 243, 0.48);
+      background: rgba(139, 195, 243, 0.28);
+      border-color: rgba(139, 195, 243, 0.50);
       color: #FFFFFF;
       font-weight: 600;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2), 0 0 8px rgba(139, 195, 243, 0.14) inset;
+    }
+    .hk-lf-preset-dots {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .hk-lf-preset-dots i {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      display: block;
+      box-shadow: 0 0 3px rgba(0, 0, 0, 0.45);
+    }
+    .hk-lf-preset-dots i + i {
+      margin-left: -2px;
     }
     .hk-lf-checks {
       display: grid;
@@ -1934,16 +2136,20 @@ function injectUIStyles() {
     }
     .hk-lf-chip:hover { color: #FFFFFF; border-color: rgba(139, 195, 243, 0.38); }
     .hk-lf-chip.active {
-      border-color: rgba(139, 195, 243, 0.65);
-      background: rgba(139, 195, 243, 0.30);
+      border-color: rgba(139, 195, 243, 0.60);
+      background: rgba(139, 195, 243, 0.28);
       color: #FFFFFF;
       font-weight: 600;
     }
     .hk-lf-slider-card {
-      background: linear-gradient(180deg, rgba(26, 29, 38, 0.80) 0%, rgba(17, 19, 25, 0.88) 100%);
-      border: 1px solid rgba(139, 195, 243, 0.15);
+      background: linear-gradient(180deg, rgba(26, 29, 38, 0.82) 0%, rgba(17, 19, 25, 0.90) 100%);
+      border: 1px solid rgba(139, 195, 243, 0.14);
       border-radius: 7px;
-      padding: 5px 7px 6px;
+      padding: 4.5px 7px 5.5px;
+      transition: border-color 0.15s ease;
+    }
+    .hk-lf-slider-card:hover {
+      border-color: rgba(139, 195, 243, 0.30);
     }
     .hk-lf-range {
       width: 100%;
@@ -1989,54 +2195,119 @@ function injectUIStyles() {
       grid-template-columns: 1fr 1fr;
       gap: 6px;
     }
+    .hk-lf-split-2-3 {
+      display: grid;
+      grid-template-columns: 2fr 2.75fr;
+      gap: 6px;
+    }
+    .hk-lf-split-2-4 {
+      display: grid;
+      grid-template-columns: 2fr 3.5fr;
+      gap: 6px;
+    }
     .hk-lf-swatches {
       display: grid;
       grid-template-columns: repeat(6, 1fr);
-      gap: 5px;
+      gap: 4.5px;
       margin-top: 5px;
-      padding: 5px;
-      border-radius: 7px;
-      background: linear-gradient(180deg, rgba(26, 29, 38, 0.82) 0%, rgba(17, 19, 25, 0.90) 100%);
-      border: 1px solid rgba(139, 195, 243, 0.15);
+      padding: 5.5px;
+      border-radius: 7.5px;
+      background: linear-gradient(180deg, rgba(24, 27, 36, 0.82) 0%, rgba(16, 18, 24, 0.90) 100%);
+      border: 1px solid rgba(139, 195, 243, 0.14);
     }
     .hk-lf-swatch {
       position: relative;
-      height: 18px;
+      height: 20px;
       width: 100%;
       padding: 0;
-      border-radius: 4px;
-      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 5px;
+      border: 1.5px solid transparent;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
       cursor: pointer;
-      transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+      transition: transform 0.15s cubic-bezier(0.22, 0.61, 0.36, 1), border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    .hk-lf-swatch:hover { transform: scale(1.1); border-color: #FFFFFF; }
+    .hk-lf-swatch:hover {
+      transform: translateY(-1px) scale(1.1);
+      border-color: #FFFFFF;
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.38), 0 0 0 2px rgba(139, 195, 243, 0.45);
+    }
     .hk-lf-swatch.editing {
       border-color: #FFFFFF;
-      box-shadow: 0 0 0 2px rgba(139, 195, 243, 0.65);
+      box-shadow: 0 0 0 2px rgba(139, 195, 243, 0.72), 0 0 10px rgba(139, 195, 243, 0.35);
       transform: scale(1.08);
     }
     .hk-lf-foot {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-top: 8px;
-      padding: 5px 8px;
-      border-radius: 6px;
-      background: rgba(16, 19, 26, 0.82);
-      border: 1px solid rgba(139, 195, 243, 0.12);
-      font-size: 10.5px;
-      color: #C4D2E0;
+      margin-top: 2px;
+      padding: 2px 2px 0;
     }
-    .hk-lf-reset {
-      border: none;
-      background: transparent;
-      color: #9DD2FF;
-      font-size: 11px;
+    .hk-lf-kbd {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(139, 195, 243, 0.08);
+      border: 1px solid rgba(139, 195, 243, 0.18);
+      color: rgba(240, 247, 255, 0.58);
+      font-family: 'Consolas', 'Monaco', monospace;
+      font-size: 9.5px;
       font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .hk-lf-reset-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: 1px solid rgba(139, 195, 243, 0.22);
+      background: linear-gradient(180deg, rgba(139, 195, 243, 0.10) 0%, rgba(139, 195, 243, 0.05) 100%);
+      color: #9DD2FF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       cursor: pointer;
       padding: 0;
+      transition: all 0.2s ease;
     }
-    .hk-lf-reset:hover { color: #FFFFFF; text-decoration: underline; }
+    .hk-lf-reset-btn svg { width: 13px; height: 13px; transition: transform 0.25s ease; color: inherit !important; }
+    .hk-lf-reset-btn svg path { stroke: currentColor !important; fill: none !important; }
+    .hk-lf-reset-btn:hover {
+      background: linear-gradient(180deg, rgba(139, 195, 243, 0.24) 0%, rgba(139, 195, 243, 0.12) 100%);
+      border-color: rgba(139, 195, 243, 0.5);
+      color: #FFFFFF !important;
+      box-shadow: 0 0 8px rgba(139, 195, 243, 0.28);
+    }
+    .hk-lf-reset-btn:hover svg { transform: rotate(-45deg); }
+    .hk-lf-reset-btn:active { transform: scale(0.92); }
+    .hk-lf-tip {
+      position: fixed;
+      z-index: 100035;
+      background: linear-gradient(145deg, rgba(28, 32, 42, 0.96) 0%, rgba(18, 20, 26, 0.98) 100%);
+      border: 1px solid rgba(139, 195, 243, 0.34);
+      border-radius: 5px;
+      padding: 4px 8px;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 10px rgba(139, 195, 243, 0.14);
+      backdrop-filter: blur(12px) saturate(1.2);
+      -webkit-backdrop-filter: blur(12px) saturate(1.2);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 1.3;
+      color: #F0F7FF;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(3px);
+      visibility: hidden;
+      transition: opacity 0.14s ease, transform 0.14s ease, visibility 0s linear 0.14s;
+    }
+    .hk-lf-tip.visible {
+      opacity: 1;
+      transform: translateY(0);
+      visibility: visible;
+      transition: opacity 0.14s ease, transform 0.14s ease, visibility 0s;
+    }
 
     .hk-lf-badge {
       --hk-lf-badge-opacity: 0.85;
@@ -2049,27 +2320,27 @@ function injectUIStyles() {
       gap: 6px;
       padding: 5px 11px;
       border-radius: 999px;
-      background: rgba(18, 21, 28, var(--hk-lf-badge-opacity));
-      border: 1px solid rgba(0, 229, 255, 0.5);
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+      background: rgba(20, 23, 31, var(--hk-lf-badge-opacity));
+      border: 1px solid rgba(139, 195, 243, 0.45);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), 0 0 14px rgba(139, 195, 243, 0.18), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
       backdrop-filter: blur(20px) saturate(1.2);
       -webkit-backdrop-filter: blur(20px) saturate(1.2);
       color: #F0F7FF;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
       font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
       font-size: 11.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+      transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
     }
     .hk-lf-badge.hk-lf-show { display: inline-flex; }
     .hk-lf-badge.hk-lf-off {
       border-color: rgba(139, 195, 243, 0.22);
-      color: #C4D2E0;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+      color: rgba(240, 247, 255, 0.68);
       opacity: 0.88;
     }
     .hk-lf-badge.hk-lf-off .hk-lf-dots i { filter: grayscale(1); opacity: 0.5; }
-    .hk-lf-badge:hover { transform: translateY(-1px); opacity: 1; border-color: rgba(0, 229, 255, 0.85); }
+    .hk-lf-badge:hover { transform: translateY(-1px); opacity: 1; border-color: rgba(139, 195, 243, 0.78); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 16px rgba(139, 195, 243, 0.32); }
   `;
   document.head.appendChild(style);
 }
@@ -2120,9 +2391,45 @@ function positionPopoverNear(anchorEl) {
   pop.style.top = `${top}px`;
 }
 
+const RESET_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
+
+function ensureLfTip() {
+  if (state._tipEl?.isConnected) return state._tipEl;
+  const el = document.createElement("div");
+  el.className = "hk-lf-tip notranslate";
+  el.translate = false;
+  el.setAttribute?.("translate", "no");
+  document.body.appendChild(el);
+  state._tipEl = el;
+  return el;
+}
+
+function showLfTip(anchor, text) {
+  if (!anchor || !text || typeof anchor.getBoundingClientRect !== "function") return;
+  const tip = ensureLfTip();
+  tip.textContent = text;
+  tip.style.visibility = "hidden";
+  tip.classList.add("visible");
+  const ar = anchor.getBoundingClientRect();
+  const tw = tip.offsetWidth || 96;
+  const th = tip.offsetHeight || 22;
+  let left = ar.left + ar.width * 0.5 - tw * 0.5;
+  let top = ar.top - th - 7;
+  left = Math.max(6, Math.min(left, window.innerWidth - tw - 6));
+  if (top < 6) top = ar.bottom + 7;
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+  tip.style.visibility = "";
+}
+
+function hideLfTip() {
+  if (state._tipEl) state._tipEl.classList.remove("visible");
+}
+
 function renderPopoverBody() {
   const pop = state.popoverEl;
   if (!pop) return;
+  hideLfTip();
   const zh = linkFocusLang() === "zh";
   const cfg = state.config;
   const tab = state.popoverTab;
@@ -2130,8 +2437,20 @@ function renderPopoverBody() {
   const segBtn = (val, cur, label, key) =>
     `<button type="button" data-k="${key}" data-v="${val}" class="${cur === val ? "active" : ""}">${label}</button>`;
 
+  const presetBtn = (val, cur, c1, c2, label) =>
+    `<button type="button" data-k="palettePreset" data-v="${val}" class="${cur === val ? "active" : ""}"><span class="hk-lf-preset-dots"><i style="background:${c1}"></i><i style="background:${c2}"></i></span><span>${label}</span></button>`;
+
   const chipBtn = (key, on, label) =>
     `<button type="button" data-bool="${key}" class="hk-lf-chip ${on ? "active" : ""}">${label}</button>`;
+
+  const sliderCard = (label, valKey, valText, min, max, step, curVal, scale, unit = "", prefix = "") => `
+    <div class="hk-lf-slider-card">
+      <div class="hk-lf-label">
+        <span>${label}</span>
+        <span data-val="${valKey}">${valText}</span>
+      </div>
+      <input class="hk-lf-range" type="range" min="${min}" max="${max}" step="${step}" value="${curVal}" aria-label="${label}" data-range="${valKey}" data-scale="${scale}" data-prefix="${prefix}" data-unit="${unit}">
+    </div>`;
 
   let tabBody = "";
   if (tab === "rules") {
@@ -2141,183 +2460,153 @@ function renderPopoverBody() {
       `<button type="button" data-linkmode="${val}" class="${curLm === val ? "active" : ""}">${label}</button>`;
 
     tabBody = `
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "系统连线样式" : "System Link Style"}</span></div>
-        <div class="hk-lf-seg">
-          ${lmBtn(lm.spline, zh ? "曲线" : "Spline")}
-          ${lmBtn(lm.straight, zh ? "直角" : "Straight")}
-          ${lmBtn(lm.linear, zh ? "直线" : "Linear")}
-          ${lmBtn(lm.hidden, zh ? "隐藏" : "Hidden")}
-        </div>
-      </div>
-
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "方向过滤" : "Direction"}</span></div>
-        <div class="hk-lf-seg">
-          ${segBtn("both", cfg.direction, zh ? "双向" : "Both", "direction")}
-          ${segBtn("in", cfg.direction, zh ? "仅输入" : "In", "direction")}
-          ${segBtn("out", cfg.direction, zh ? "仅输出" : "Out", "direction")}
-        </div>
-      </div>
-
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "配色模式" : "Color Mode"}</span></div>
-        <div class="hk-lf-seg">
-          ${segBtn("distinct", cfg.colorMode, zh ? "每线独立色" : "Per Link", "colorMode")}
-          ${segBtn("type", cfg.colorMode, zh ? "数据类型色" : "By Type", "colorMode")}
-        </div>
-      </div>
-
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "链路深度" : "Depth"}</span></div>
-        <div class="hk-lf-seg">
-          ${segBtn("1", String(cfg.depth), zh ? "1 跳" : "1 Hop", "depth")}
-          ${segBtn("2", String(cfg.depth), zh ? "2 跳" : "2 Hops", "depth")}
-          ${segBtn("0", String(cfg.depth), zh ? "全链路" : "Full", "depth")}
-        </div>
-      </div>
-
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "方向指示" : "Flow Marker"}</span></div>
-        <div class="hk-lf-seg">
-          ${segBtn("arrow", cfg.indicator, zh ? "静态箭头" : "Arrow", "indicator")}
-          ${segBtn("flow", cfg.indicator, zh ? "流动动画" : "Flow", "indicator")}
-          ${segBtn("none", cfg.indicator, zh ? "无" : "Off", "indicator")}
-        </div>
-      </div>
-
-      <div class="hk-lf-row hk-lf-grid2">
-        <div class="hk-lf-slider-card">
-          <div class="hk-lf-label">
-            <span>${zh ? "无关连线" : "Dim Links"}</span>
-            <span data-val="dimLinkAlpha">${Math.round(cfg.dimLinkAlpha * 100)}%</span>
+      <div class="hk-lf-group">
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "系统连线样式" : "System Link Style"}</span></div>
+          <div class="hk-lf-seg">
+            ${lmBtn(lm.spline, zh ? "曲线" : "Spline")}
+            ${lmBtn(lm.straight, zh ? "直角" : "Straight")}
+            ${lmBtn(lm.linear, zh ? "直线" : "Linear")}
+            ${lmBtn(lm.hidden, zh ? "隐藏" : "Hidden")}
           </div>
-          <input class="hk-lf-range" type="range" min="0" max="45" step="1" value="${Math.round(cfg.dimLinkAlpha * 100)}" data-range="dimLinkAlpha" data-scale="0.01" data-unit="%">
         </div>
-        <div class="hk-lf-slider-card">
-          <div class="hk-lf-label">
-            <span>${zh ? "无关节点" : "Dim Nodes"}</span>
-            <span data-val="dimNodeAlpha">${Math.round(cfg.dimNodeAlpha * 100)}%</span>
+
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "方向过滤" : "Direction"}</span></div>
+          <div class="hk-lf-seg">
+            ${segBtn("both", cfg.direction, zh ? "双向" : "Both", "direction")}
+            ${segBtn("in", cfg.direction, zh ? "仅输入" : "In", "direction")}
+            ${segBtn("out", cfg.direction, zh ? "仅输出" : "Out", "direction")}
           </div>
-          <input class="hk-lf-range" type="range" min="15" max="100" step="1" value="${Math.round(cfg.dimNodeAlpha * 100)}" data-range="dimNodeAlpha" data-scale="0.01" data-unit="%">
+        </div>
+
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "配色模式" : "Color Mode"}</span></div>
+          <div class="hk-lf-seg">
+            ${segBtn("distinct", cfg.colorMode, zh ? "每线独立色" : "Per Link", "colorMode")}
+            ${segBtn("type", cfg.colorMode, zh ? "数据类型色" : "By Type", "colorMode")}
+          </div>
+        </div>
+
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "链路深度" : "Depth"}</span></div>
+          <div class="hk-lf-seg">
+            ${segBtn("1", String(cfg.depth), zh ? "1 跳" : "1 Hop", "depth")}
+            ${segBtn("2", String(cfg.depth), zh ? "2 跳" : "2 Hops", "depth")}
+            ${segBtn("0", String(cfg.depth), zh ? "全链路" : "Full", "depth")}
+          </div>
+        </div>
+
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "方向指示" : "Flow Marker"}</span></div>
+          <div class="hk-lf-seg">
+            ${segBtn("arrow", cfg.indicator, zh ? "静态箭头" : "Arrow", "indicator")}
+            ${segBtn("flow", cfg.indicator, zh ? "流动动画" : "Flow", "indicator")}
+            ${segBtn("none", cfg.indicator, zh ? "无" : "Off", "indicator")}
+          </div>
         </div>
       </div>
 
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "触发方式" : "Trigger"}</span></div>
-        <div class="hk-lf-seg">
-          ${segBtn("click", cfg.hoverPeek ? "hover" : "click", zh ? "仅点击选中" : "Click Only", "triggerMode")}
-          ${segBtn("hover", cfg.hoverPeek ? "hover" : "click", zh ? "点击 + 悬停透视" : "Click + Hover", "triggerMode")}
+      <div class="hk-lf-group">
+        <div class="hk-lf-row hk-lf-grid2">
+          ${sliderCard(zh ? "无关连线" : "Dim Links", "dimLinkAlpha", `${Math.round(cfg.dimLinkAlpha * 100)}%`, 0, 45, 1, Math.round(cfg.dimLinkAlpha * 100), 0.01, "%")}
+          ${sliderCard(zh ? "无关节点" : "Dim Nodes", "dimNodeAlpha", `${Math.round(cfg.dimNodeAlpha * 100)}%`, 15, 100, 1, Math.round(cfg.dimNodeAlpha * 100), 0.01, "%")}
         </div>
-      </div>
 
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "右下角快捷按钮" : "Corner Button"}</span></div>
-        <div class="hk-lf-seg">
-          ${segBtn("always", cfg.badgeMode, zh ? "始终常驻" : "Always", "badgeMode")}
-          ${segBtn("on", cfg.badgeMode, zh ? "仅开启显示" : "When ON", "badgeMode")}
-          ${segBtn("hidden", cfg.badgeMode, zh ? "隐藏" : "Hide", "badgeMode")}
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "触发方式" : "Trigger"}</span></div>
+          <div class="hk-lf-seg">
+            ${segBtn("click", cfg.hoverPeek ? "hover" : "click", zh ? "仅点击选中" : "Click Only", "triggerMode")}
+            ${segBtn("hover", cfg.hoverPeek ? "hover" : "click", zh ? "点击 + 悬停透视" : "Click + Hover", "triggerMode")}
+          </div>
+        </div>
+
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "右下角快捷按钮" : "Corner Button"}</span></div>
+          <div class="hk-lf-seg">
+            ${segBtn("always", cfg.badgeMode, zh ? "始终常驻" : "Always", "badgeMode")}
+            ${segBtn("on", cfg.badgeMode, zh ? "仅开启显示" : "When ON", "badgeMode")}
+            ${segBtn("hidden", cfg.badgeMode, zh ? "隐藏" : "Hide", "badgeMode")}
+          </div>
         </div>
       </div>
     `;
   } else {
     const pal = getActivePalette(cfg);
     const swatches = pal.map((hex, idx) =>
-      `<button type="button" class="hk-lf-swatch" data-swatch="${idx}" style="background:${hex}" title="${zh ? `点击自定义第 ${idx + 1} 色 (${hex})` : `Customize color #${idx + 1} (${hex})`}"></button>`
+      `<button type="button" class="hk-lf-swatch" data-swatch="${idx}" style="background:${hex}" data-tip="${zh ? `第 ${idx + 1} 色 ${hex}（点击取色）` : `Color #${idx + 1} ${hex} (click to edit)`}" aria-label="Color ${idx + 1}"></button>`
     ).join("");
+    const customTag = cfg.palettePreset === "custom"
+      ? `<span class="hk-lf-custom-tag">${zh ? "已自定义" : "Custom"}</span>`
+      : "";
 
     tabBody = `
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "视觉增强开关" : "Visual Extras"}</span></div>
-        <div class="hk-lf-checks">
-          ${chipBtn("showBorder", cfg.showBorder, zh ? "深色描边" : "Border")}
-          ${chipBtn("showSlotRings", cfg.showSlotRings, zh ? "槽位光环" : "Slot Halo")}
-          ${chipBtn("showPeerHalo", cfg.showPeerHalo, zh ? "对端外框" : "Peer Box")}
+      <div class="hk-lf-group">
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "视觉增强开关" : "Visual Extras"}</span></div>
+          <div class="hk-lf-checks">
+            ${chipBtn("showBorder", cfg.showBorder, zh ? "深色描边" : "Border")}
+            ${chipBtn("showSlotRings", cfg.showSlotRings, zh ? "槽位光环" : "Slot Halo")}
+            ${chipBtn("showPeerHalo", cfg.showPeerHalo, zh ? "对端外框" : "Peer Box")}
+          </div>
+        </div>
+
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "对端外框风格" : "Peer Frame Style"}</span></div>
+          <div class="hk-lf-seg">
+            ${segBtn("glow", cfg.peerHaloStyle, zh ? "霓虹发光" : "Neon Glow", "peerHaloStyle")}
+            ${segBtn("solid", cfg.peerHaloStyle, zh ? "醒目实线" : "Crisp Solid", "peerHaloStyle")}
+            ${segBtn("dashed", cfg.peerHaloStyle, zh ? "虚线框" : "Dashed", "peerHaloStyle")}
+          </div>
+        </div>
+
+        <div class="hk-lf-row hk-lf-grid2">
+          ${sliderCard(zh ? "连线加粗" : "Line Boost", "lineBoost", `+${cfg.lineBoost.toFixed(1)}px`, 0, 3, 0.2, cfg.lineBoost, 1, "px", "+")}
+          ${sliderCard(zh ? "外框粗细" : "Frame Width", "peerHaloWidth", `${cfg.peerHaloWidth.toFixed(1)}px`, 1.5, 5, 0.2, cfg.peerHaloWidth, 1, "px")}
+        </div>
+
+        <div class="hk-lf-row hk-lf-grid2">
+          ${sliderCard(zh ? "光效强度" : "Glow Power", "glowIntensity", `${Math.round(cfg.glowIntensity * 100)}%`, 0, 100, 5, Math.round(cfg.glowIntensity * 100), 0.01, "%")}
+          ${sliderCard(zh ? "光环大小" : "Slot Size", "slotRingSize", `${cfg.slotRingSize.toFixed(1)}px`, 5, 12, 0.5, cfg.slotRingSize, 1, "px")}
         </div>
       </div>
 
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "对端外框风格" : "Peer Frame Style"}</span></div>
-        <div class="hk-lf-seg">
-          ${segBtn("glow", cfg.peerHaloStyle, zh ? "霓虹发光" : "Neon Glow", "peerHaloStyle")}
-          ${segBtn("solid", cfg.peerHaloStyle, zh ? "醒目实线" : "Crisp Solid", "peerHaloStyle")}
-          ${segBtn("dashed", cfg.peerHaloStyle, zh ? "虚线框" : "Dashed", "peerHaloStyle")}
+      <div class="hk-lf-group">
+        <div class="hk-lf-row">
+          <div class="hk-lf-label"><span>${zh ? "无关连线风格" : "Unrelated Style"}</span></div>
+          <div class="hk-lf-seg">
+            ${segBtn("dim", cfg.unrelatedStyle, zh ? "压暗原色" : "Dimmed Hue", "unrelatedStyle")}
+            ${segBtn("gray", cfg.unrelatedStyle, zh ? "统一淡灰/白" : "Neutral Gray", "unrelatedStyle")}
+          </div>
         </div>
-      </div>
 
-      <div class="hk-lf-row hk-lf-grid2">
-        <div class="hk-lf-slider-card">
+        <div class="hk-lf-row">
           <div class="hk-lf-label">
-            <span>${zh ? "连线加粗" : "Line Boost"}</span>
-            <span data-val="lineBoost">+${cfg.lineBoost.toFixed(1)}px</span>
+            <span>${zh ? "彩线预设（点色块自定义）" : "Palette (click swatch)"}</span>
+            ${customTag}
           </div>
-          <input class="hk-lf-range" type="range" min="0" max="3" step="0.2" value="${cfg.lineBoost}" data-range="lineBoost" data-scale="1" data-prefix="+" data-unit="px">
-        </div>
-        <div class="hk-lf-slider-card">
-          <div class="hk-lf-label">
-            <span>${zh ? "外框粗细" : "Frame Width"}</span>
-            <span data-val="peerHaloWidth">${cfg.peerHaloWidth.toFixed(1)}px</span>
+          <div class="hk-lf-seg">
+            ${presetBtn("neon", cfg.palettePreset, "#00E5FF", "#FF6B6B", zh ? "霓虹" : "Neon")}
+            ${presetBtn("pastel", cfg.palettePreset, "#7DD3FC", "#F9A8D4", zh ? "柔和" : "Pastel")}
+            ${presetBtn("warm", cfg.palettePreset, "#FF6B6B", "#FFD166", zh ? "暖色" : "Warm")}
+            ${presetBtn("cool", cfg.palettePreset, "#00E5FF", "#845EF7", zh ? "冷色" : "Cool")}
           </div>
-          <input class="hk-lf-range" type="range" min="1.5" max="5" step="0.2" value="${cfg.peerHaloWidth}" data-range="peerHaloWidth" data-scale="1" data-unit="px">
+          <div class="hk-lf-swatches">${swatches}</div>
         </div>
-      </div>
 
-      <div class="hk-lf-row hk-lf-grid2">
-        <div class="hk-lf-slider-card">
-          <div class="hk-lf-label">
-            <span>${zh ? "光效强度" : "Glow Power"}</span>
-            <span data-val="glowIntensity">${Math.round(cfg.glowIntensity * 100)}%</span>
-          </div>
-          <input class="hk-lf-range" type="range" min="0" max="100" step="5" value="${Math.round(cfg.glowIntensity * 100)}" data-range="glowIntensity" data-scale="0.01" data-unit="%">
-        </div>
-        <div class="hk-lf-slider-card">
-          <div class="hk-lf-label">
-            <span>${zh ? "光环大小" : "Slot Size"}</span>
-            <span data-val="slotRingSize">${cfg.slotRingSize.toFixed(1)}px</span>
-          </div>
-          <input class="hk-lf-range" type="range" min="5" max="12" step="0.5" value="${cfg.slotRingSize}" data-range="slotRingSize" data-scale="1" data-unit="px">
-        </div>
-      </div>
-
-      <div class="hk-lf-row">
-        <div class="hk-lf-label"><span>${zh ? "无关连线风格" : "Unrelated Style"}</span></div>
-        <div class="hk-lf-seg">
-          ${segBtn("dim", cfg.unrelatedStyle, zh ? "压暗原色" : "Dimmed Hue", "unrelatedStyle")}
-          ${segBtn("gray", cfg.unrelatedStyle, zh ? "统一淡灰/白" : "Neutral Gray", "unrelatedStyle")}
-        </div>
-      </div>
-
-      <div class="hk-lf-row">
-        <div class="hk-lf-label">
-          <span>${zh ? "彩线预设（点色块自定义）" : "Palette (click dot to edit)"}</span>
-        </div>
-        <div class="hk-lf-seg">
-          ${segBtn("neon", cfg.palettePreset, zh ? "霓虹" : "Neon", "palettePreset")}
-          ${segBtn("pastel", cfg.palettePreset, zh ? "柔和" : "Pastel", "palettePreset")}
-          ${segBtn("warm", cfg.palettePreset, zh ? "暖色" : "Warm", "palettePreset")}
-          ${segBtn("cool", cfg.palettePreset, zh ? "冷色" : "Cool", "palettePreset")}
-        </div>
-        <div class="hk-lf-swatches">${swatches}</div>
-      </div>
-
-      <div class="hk-lf-row hk-lf-grid2">
-        <div class="hk-lf-slider-card">
-          <div class="hk-lf-label">
-            <span>${zh ? "箭头大小" : "Arrow"}</span>
-            <span data-val="arrowSize">${cfg.arrowSize.toFixed(1)}</span>
-          </div>
-          <input class="hk-lf-range" type="range" min="5" max="14" step="0.5" value="${cfg.arrowSize}" data-range="arrowSize" data-scale="1" data-unit="">
-        </div>
-        <div class="hk-lf-slider-card">
-          <div class="hk-lf-label">
-            <span>${zh ? "流动速度" : "Speed"}</span>
-            <span data-val="flowSpeed">${cfg.flowSpeed.toFixed(1)}x</span>
-          </div>
-          <input class="hk-lf-range" type="range" min="0.3" max="2.5" step="0.1" value="${cfg.flowSpeed}" data-range="flowSpeed" data-scale="1" data-unit="x">
+        <div class="hk-lf-row hk-lf-grid2">
+          ${sliderCard(zh ? "箭头大小" : "Arrow", "arrowSize", cfg.arrowSize.toFixed(1), 5, 14, 0.5, cfg.arrowSize, 1)}
+          ${sliderCard(zh ? "流动速度" : "Speed", "flowSpeed", `${cfg.flowSpeed.toFixed(1)}x`, 0.3, 2.5, 0.1, cfg.flowSpeed, 1, "x")}
         </div>
       </div>
     `;
   }
+
+  const kbdText = formatShortcut(getLinkFocusShortcut(), DEFAULT_SHORTCUT_TOGGLE);
+  const kbdSuffix = kbdText ? ` (${kbdText.replace(/\s+/g, "")})` : "";
+  const switchTip = zh
+    ? (state.enabled ? `已开启 · 点击关闭${kbdSuffix}` : `已关闭 · 点击开启${kbdSuffix}`)
+    : (state.enabled ? `ON · Click to turn off${kbdSuffix}` : `OFF · Click to turn on${kbdSuffix}`);
 
   pop.innerHTML = `
     <div class="hk-lf-pop-head">
@@ -2325,9 +2614,7 @@ function renderPopoverBody() {
         <span class="hk-lf-dots"><i style="background:#00E5FF"></i><i style="background:#FFD166"></i><i style="background:#FF6B6B"></i></span>
         ${zh ? "连线彩色聚焦" : "Link Color Focus"}
       </span>
-      <button type="button" class="hk-lf-pill-toggle ${state.enabled ? "on" : ""}" data-act="toggle">
-        ${state.enabled ? (zh ? "已开启" : "ON") : (zh ? "已关闭" : "OFF")}
-      </button>
+      <button type="button" class="hk-lf-switch ${state.enabled ? "on" : ""}" data-act="toggle" data-tip="${switchTip}" aria-label="${switchTip}"></button>
     </div>
 
     <div class="hk-lf-tabs">
@@ -2338,10 +2625,8 @@ function renderPopoverBody() {
     ${tabBody}
 
     <div class="hk-lf-foot">
-      <span>${tab === "rules"
-        ? (zh ? "Alt+L 快捷开关 · 悬停可透视" : "Alt+L toggle · Hover peek")
-        : (zh ? "实时生效并自动保存" : "Live preview · Auto-saved")}</span>
-      <button type="button" class="hk-lf-reset" data-act="reset">${zh ? "重置" : "Reset"}</button>
+      <span class="hk-lf-kbd">${kbdText || (zh ? "快捷键已禁用" : "Hotkey off")}</span>
+      <button type="button" class="hk-lf-reset-btn" data-act="reset" data-tip="${zh ? "恢复默认设置" : "Reset defaults"}" aria-label="Reset">${RESET_ICON_SVG}</button>
     </div>
   `;
 }
@@ -2350,7 +2635,9 @@ function ensurePopover() {
   if (state.popoverEl?.isConnected) return state.popoverEl;
   injectUIStyles();
   const pop = document.createElement("div");
-  pop.className = "hk-lf-popover";
+  pop.className = "hk-lf-popover notranslate";
+  pop.translate = false;
+  pop.setAttribute?.("translate", "no");
 
   pop.addEventListener("click", (e) => {
     const btn = e.target.closest("button");
@@ -2377,6 +2664,8 @@ function ensurePopover() {
           const sw = pop.querySelector(`[data-swatch="${idx}"]`);
           if (sw) sw.style.background = nextPal[idx];
           state.config = sanitizeConfig({ ...state.config, palettePreset: "custom", customPalette: nextPal });
+          state._configVersion++;
+          invalidateFocusCache();
           requestCanvasRedraw();
         },
         onCommit: (hex) => {
@@ -2384,6 +2673,8 @@ function ensurePopover() {
           const nextPal = [...getActivePalette(state.config)];
           nextPal[idx] = hex.toUpperCase();
           state.config = sanitizeConfig({ ...state.config, palettePreset: "custom", customPalette: nextPal });
+          state._configVersion++;
+          invalidateFocusCache();
           saveConfig();
           committedHex = nextPal[idx];
           origConfigSnapshot = {
@@ -2393,10 +2684,21 @@ function ensurePopover() {
           const sw = pop.querySelector(`[data-swatch="${idx}"]`);
           if (sw) sw.style.background = nextPal[idx];
           pop.querySelectorAll('[data-k="palettePreset"]').forEach((b) => b.classList.remove("active"));
+          if (!pop.querySelector(".hk-lf-custom-tag")) {
+            const palRowLbl = sw?.closest?.(".hk-lf-row")?.querySelector?.(".hk-lf-label");
+            if (palRowLbl) {
+              const tag = document.createElement("span");
+              tag.className = "hk-lf-custom-tag";
+              tag.textContent = linkFocusLang() === "zh" ? "已自定义" : "Custom";
+              palRowLbl.appendChild(tag);
+            }
+          }
           requestCanvasRedraw();
         },
         onCancel: () => {
           state.config = sanitizeConfig({ ...state.config, ...origConfigSnapshot });
+          state._configVersion++;
+          invalidateFocusCache();
           const sw = pop.querySelector(`[data-swatch="${idx}"]`);
           if (sw) sw.style.background = committedHex;
           requestCanvasRedraw();
@@ -2480,6 +2782,13 @@ function ensurePopover() {
     }
   });
 
+  pop.addEventListener("pointerover", (e) => {
+    const tipHost = e.target?.closest?.("[data-tip]");
+    if (tipHost && pop.contains(tipHost)) showLfTip(tipHost, tipHost.getAttribute("data-tip"));
+    else hideLfTip();
+  });
+  pop.addEventListener("pointerleave", hideLfTip);
+
   document.body.appendChild(pop);
   state.popoverEl = pop;
   applyPanelOpacity();
@@ -2498,6 +2807,7 @@ function openPopover(anchorEl) {
 }
 
 function closePopover() {
+  hideLfTip();
   if (window.HkColorPicker?.isOpen()) window.HkColorPicker.close();
   if (state.popoverEl) state.popoverEl.classList.remove("hk-lf-open");
   state.popoverVisible = false;
@@ -2530,7 +2840,9 @@ function ensureStatusBadge() {
   injectUIStyles();
   const badge = document.createElement("button");
   badge.type = "button";
-  badge.className = "hk-lf-badge";
+  badge.className = "hk-lf-badge notranslate";
+  badge.translate = false;
+  badge.setAttribute?.("translate", "no");
   badge.addEventListener("click", () => toggleEnabled(false));
   badge.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -2589,6 +2901,7 @@ function toggleEnabled(fromHotkey = false) {
   }
   state.hoverClientPos = null;
   state.hoverNodeId = null;
+  invalidateFocusCache();
   if (!next) stopFlowLoop();
   updateToolbarVisuals();
   requestCanvasRedraw();
@@ -2616,7 +2929,9 @@ function mountToolbarButton() {
   watchMainPanelOpacity();
 
   const wrap = document.createElement("div");
-  wrap.className = "hk-lf-wrap";
+  wrap.className = "hk-lf-wrap notranslate";
+  wrap.translate = false;
+  wrap.setAttribute?.("translate", "no");
 
   const btn = document.createElement("button");
   btn.type = "button";
@@ -2624,13 +2939,16 @@ function mountToolbarButton() {
   const btnTitle = () => linkFocusLang() === "zh"
     ? "连线彩色聚焦开关（左键开关 / 右键自定义 / Alt+L）"
     : "Link Color Focus (Click toggle / Right-click customize / Alt+L)";
-  btn.title = btnTitle();
-  btn.setAttribute("aria-label", btnTitle());
+  const syncTitles = () => {
+    const bt = btnTitle();
+    btn.title = bt;
+    btn.setAttribute("aria-label", bt);
+    const ct = caretTitle();
+    caret.title = ct;
+    caret.setAttribute("aria-label", ct);
+  };
   btn.innerHTML = `<span class="hk-link-focus-icon">${state.enabled ? ICON_SVG_ON : ICON_SVG_OFF}</span>`;
-  btn.addEventListener("mouseenter", () => {
-    btn.title = btnTitle();
-    btn.setAttribute("aria-label", btnTitle());
-  });
+  btn.addEventListener("mouseenter", syncTitles);
   btn.addEventListener("click", () => toggleEnabled(false));
   btn.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -2644,12 +2962,8 @@ function mountToolbarButton() {
   const caretTitle = () => linkFocusLang() === "zh"
     ? "展开连线聚焦规则与效果自定义"
     : "Customize Link Focus rules & effects";
-  caret.title = caretTitle();
-  caret.setAttribute("aria-label", caretTitle());
-  caret.addEventListener("mouseenter", () => {
-    caret.title = caretTitle();
-    caret.setAttribute("aria-label", caretTitle());
-  });
+  syncTitles();
+  caret.addEventListener("mouseenter", syncTitles);
   caret.addEventListener("click", (e) => {
     e.stopPropagation();
     togglePopover(wrap);
@@ -2667,14 +2981,17 @@ function mountToolbarButton() {
   state.toolbarBtn = btn;
   state.toolbarCaret = caret;
 
-  // Live-sync language when the user clicks the main panel's language toggle
+  // Live-sync language via custom event and main panel toggle fallback
+  const onLangSync = () => {
+    syncTitles();
+    updateStatusBadge();
+    if (state.popoverVisible) renderPopoverBody();
+  };
+  window.addEventListener?.("hk-lang-change", onLangSync);
   const langBtn = actions.querySelector(".hk-lang-toggle");
   if (langBtn && !langBtn._hkLinkFocusLangBound) {
     langBtn.addEventListener("click", () => {
-      setTimeout(() => {
-        updateStatusBadge();
-        if (state.popoverVisible) renderPopoverBody();
-      }, 0);
+      setTimeout(onLangSync, 0);
     });
     langBtn._hkLinkFocusLangBound = true;
   }
@@ -2685,32 +3002,13 @@ function mountToolbarButton() {
 // ── Keyboard & Hover-Peek pointer listeners ──────────────────────────────────
 
 const _LF_MODAL_SEL = 'dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask, .litecontextmenu, .litedialog';
-const _LF_UI_SEL = '.hk-wrapper, .hk-panel, .hk-lf-popover, .hk-cp-pop, .hk-lf-badge, .hk-mini-dialog, .hk-floating-btn, .hk-quick-color-popup, .hk-align-popup';
 
 function isVisibleModalEl(m) {
-  if (!m || m.closest?.(_LF_UI_SEL)) return false;
-  if (m.hidden || m.getAttribute?.("aria-hidden") === "true") return false;
-  if (m.style?.display === "none" || m.style?.visibility === "hidden") return false;
-  if (typeof window.getComputedStyle === "function") {
-    const cs = window.getComputedStyle(m);
-    if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
-  }
-  if (typeof m.getBoundingClientRect === "function") {
-    const r = m.getBoundingClientRect();
-    if (r && r.width === 0 && r.height === 0) return false;
-  }
-  return true;
+  return _sharedVisibleModalEl(m, { ownSel: _LF_UI_SEL });
 }
 
 function isExternalModalOpen(target) {
-  if (target?.closest?.(_LF_UI_SEL)) return false;
-  const hit = target?.closest?.(_LF_MODAL_SEL);
-  if (hit && isVisibleModalEl(hit)) return true;
-  const list = document.querySelectorAll?.('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask');
-  if (list) {
-    for (const m of list) if (isVisibleModalEl(m)) return true;
-  }
-  return false;
+  return _sharedOpenExternalModal(target, { ownSel: _LF_UI_SEL, targetModalSel: _LF_MODAL_SEL });
 }
 
 function clearHoverPeek() {
@@ -2728,7 +3026,7 @@ document.addEventListener("keydown", (e) => {
   const inText = !!(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
 
   if (e.repeat) return;
-  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "l" || e.key === "L")) {
+  if (matchShortcut(e, getLinkFocusShortcut(), DEFAULT_SHORTCUT_TOGGLE)) {
     if (inText || isExternalModalOpen(el)) return;
     e.preventDefault();
     toggleEnabled(true);
@@ -2852,10 +3150,24 @@ app.registerExtension({
         try {
           const parsed = typeof v === "string" ? JSON.parse(v) : v;
           state.config = sanitizeConfig(parsed);
+          state._configVersion++;
+          invalidateFocusCache();
           updateStatusBadge();
           if (state.popoverVisible) renderPopoverBody();
           requestCanvasRedraw();
         } catch {}
+      },
+    },
+    {
+      id: SETTING_SHORTCUT_TOGGLE,
+      name: "Toggle Link Color Focus Shortcut / 连线彩色聚焦快捷键",
+      category: ["ComfyUI-Majordomo", "Shortcuts", "ToggleLinkFocus"],
+      tooltip: "Click then press keys to rebind (Esc cancels, Backspace disables).",
+      type: createShortcutRecorderSettingType(DEFAULT_SHORTCUT_TOGGLE),
+      defaultValue: DEFAULT_SHORTCUT_TOGGLE,
+      onChange: () => {
+        if (state.popoverVisible) renderPopoverBody();
+        updateToolbarVisuals();
       },
     },
   ],

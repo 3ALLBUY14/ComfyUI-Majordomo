@@ -19,10 +19,21 @@
 // On older kernels the patch is a transparent no-op (equivalent code).
 // =============================================================================
 
+import { detectLocale } from "./shared.js";
+
 // ── Constants ────────────────────────────────────────────────────────────────
 
 const PAD           = 10;    // padding around nodes (matches LiteGraph default)
 const DEFAULT_COLOR = "#3f789e";
+
+function _nodeBoundingRect(n, th) {
+  const collapsed = !!(n.flags && n.flags.collapsed);
+  const w = collapsed
+    ? (n._collapsed_width || (window.LiteGraph && window.LiteGraph.NODE_COLLAPSED_WIDTH) || 80)
+    : ((n.size && n.size[0]) || n.width || 150);
+  const h = collapsed ? 0 : ((n.size && n.size[1]) || n.height || 100);
+  return [n.pos[0], n.pos[1] - th, w, h + th];
+}
 
 // ── Group creation ───────────────────────────────────────────────────────────
 
@@ -53,9 +64,14 @@ function createGroupFromSelection() {
 
   const group = new LGraphGroup();
 
-  // Auto-generate title: "Group N"
+  // Auto-generate localized title: "分组 N" / "Group N"
   const existingCount = Array.isArray(graph._groups) ? graph._groups.length : 0;
-  group.title = "Group " + (existingCount + 1);
+  const nextNum = existingCount + 1;
+  if (window.HkMenuBridge && typeof window.HkMenuBridge.t === "function") {
+    group.title = window.HkMenuBridge.t("defaultGroupTitle").replace("{n}", nextNum);
+  } else {
+    group.title = (detectLocale() === "zh" ? "分组 " : "Group ") + nextNum;
+  }
 
   // Default color
   group.color = DEFAULT_COLOR;
@@ -73,14 +89,7 @@ function createGroupFromSelection() {
     // 现算边界喂入（boundingRect 语义：标题条在 pos[1] 上方、高含标题，与下方
     // _manualResizeTo 同一约定），title 平移/网格展开仍由原生逻辑完成
     const th = (window.LiteGraph && window.LiteGraph.NODE_TITLE_HEIGHT) || 30;
-    const boxes = selectedNodes.map((n) => ({
-      boundingRect: [
-        n.pos[0],
-        n.pos[1] - th,
-        (n.size && n.size[0]) || 150,
-        ((n.size && n.size[1]) || 100) + th,
-      ],
-    }));
+    const boxes = selectedNodes.map((n) => ({ boundingRect: _nodeBoundingRect(n, th) }));
     group.resizeTo(boxes, PAD);
   } else {
     // Fallback for older LiteGraph versions without resizeTo
@@ -131,11 +140,8 @@ function _manualResizeTo(group, nodes, padding) {
     // Skip malformed nodes — a missing pos would throw, and ±1e308 coords
     // overflow the bounds to Infinity which would poison the group (B5)
     if (!n || !n.pos || !Number.isFinite(n.pos[0]) || !Number.isFinite(n.pos[1])) continue;
-    // Node bounding rect: title bar starts ABOVE pos[1]
-    const nx = n.pos[0];
-    const ny = n.pos[1] - nodeTitleH;
-    const nw = (n.size && n.size[0]) || n.width || 150;
-    const nh = ((n.size && n.size[1]) || n.height || 100) + nodeTitleH;
+    const rect = _nodeBoundingRect(n, nodeTitleH);
+    const nx = rect[0], ny = rect[1], nw = rect[2], nh = rect[3];
     if (nx < minX) minX = nx;
     if (ny < minY) minY = ny;
     if (nx + nw > maxX) maxX = nx + nw;
@@ -274,12 +280,21 @@ function patchGroupFont() {
     ctx.lineTo(x + w, y + h - RESIZE_LEN);
     ctx.fill();
 
-    // --- Title text ---
+    // --- Title text (default white per user preference + subtle shadow for bright pastel readability) ---
     ctx.font = `${fontSize}px ${GROUP_FONT}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
+    const prevShadowColor = ctx.shadowColor;
+    const prevShadowBlur = ctx.shadowBlur;
+    const prevShadowOffY = ctx.shadowOffsetY;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 2;
+    ctx.shadowOffsetY = 1;
     ctx.fillStyle = '#FFF';
     ctx.fillText(this.title + (this.pinned ? '📌' : ''), x + PAD, y + fontSize);
+    ctx.shadowColor = prevShadowColor;
+    ctx.shadowBlur = prevShadowBlur;
+    ctx.shadowOffsetY = prevShadowOffY;
 
     // --- Highlight selected group (replicates native strokeShape for BOX) ---
     if (LG.highlight_selected_group && this.selected) {
@@ -426,6 +441,71 @@ function setGroupMode(mode) {
   return next;
 }
 
+// ── Fit group bounds tightly to contained nodes ─────────────────────────────
+
+function _collectInsideNodes(group, graph) {
+  if (typeof group.recomputeInsideNodes === "function") {
+    try { group.recomputeInsideNodes(); } catch {}
+  }
+  if (Array.isArray(group._nodes) && group._nodes.length > 0) {
+    return group._nodes.filter((n) => n && n.pos && Number.isFinite(n.pos[0]) && Number.isFinite(n.pos[1]));
+  }
+  // Geometric fallback when recomputeInsideNodes is unavailable (e.g. unit mocks)
+  const gpos = group._pos || group.pos;
+  const gsize = group._size || group.size;
+  if (!gpos || !gsize || !graph || !Array.isArray(graph._nodes)) return [];
+  const gx = gpos[0], gy = gpos[1], gx2 = gx + gsize[0], gy2 = gy + gsize[1];
+  const out = [];
+  for (const n of graph._nodes) {
+    if (!n || !n.pos || !Number.isFinite(n.pos[0]) || !Number.isFinite(n.pos[1])) continue;
+    const nw = (n.size && n.size[0]) || n.width || 150;
+    const nh = (n.size && n.size[1]) || n.height || 100;
+    const cx = n.pos[0] + nw * 0.5;
+    const cy = n.pos[1] + nh * 0.5;
+    if (cx >= gx && cx <= gx2 && cy >= gy && cy <= gy2) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * Resize the target group (or all directly-selected groups) tightly around
+ * their currently contained nodes, keeping font_size / title / color intact
+ * and leaving all node positions untouched.
+ *
+ * @param {object} [targetGroup] Optional explicit LGraphGroup (e.g. from right-click menu)
+ * @returns {number} Number of groups resized (0 if none selected or all empty)
+ */
+function fitGroupToNodes(targetGroup = null) {
+  const graph = (window.app && window.app.canvas && window.app.canvas.graph) || (window.app && window.app.graph);
+  if (!graph || !Array.isArray(graph._groups)) return 0;
+
+  const targets = targetGroup
+    ? [targetGroup]
+    : graph._groups.filter((g) => g && g.selected);
+  if (targets.length === 0) return 0;
+
+  const th = (window.LiteGraph && window.LiteGraph.NODE_TITLE_HEIGHT) || 30;
+  let fitted = 0;
+
+  for (const g of targets) {
+    const members = _collectInsideNodes(g, graph);
+    if (members.length === 0) continue;
+    if (typeof g.resizeTo === "function") {
+      const boxes = members.map((n) => ({ boundingRect: _nodeBoundingRect(n, th) }));
+      g.resizeTo(boxes, PAD);
+    } else {
+      _manualResizeTo(g, members, PAD);
+    }
+    fitted++;
+  }
+
+  if (fitted > 0) {
+    const c = (window.LGraphCanvas && window.LGraphCanvas.active_canvas) || (window.app && window.app.canvas);
+    if (c && typeof c.setDirty === "function") c.setDirty(true, true);
+  }
+  return fitted;
+}
+
 // ── Public API ───────────────────────────────────────────────────────────────
 
 window.HkGroups = window.HkGroups || {};
@@ -435,6 +515,7 @@ Object.assign(window.HkGroups, {
   setGroupFontSize,
   getGroupFontSize,
   setGroupMode,
+  fitGroupToNodes,
 });
 
-export { createGroupFromSelection, patchGroupFont, setGroupMode };
+export { createGroupFromSelection, patchGroupFont, setGroupMode, fitGroupToNodes };

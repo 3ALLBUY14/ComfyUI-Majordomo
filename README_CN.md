@@ -8,7 +8,7 @@
 
 </div>
 
-![让工作流一目了然：对齐、排列、配色与分组功能示意，支持 14 种整理工具、14 套调色板和中英双语](https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/readme-cover.svg)
+![让工作流一目了然：对齐、排列、配色与分组功能示意，支持 16 种整理工具、12 套高反差双色调色板和中英双语](https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/readme-cover.svg)
 
 <p align="center">
   <a href="https://github.com/3ALLBUY14/ComfyUI-Majordomo/blob/main/README.md"><strong>EN English</strong></a> ·
@@ -74,7 +74,7 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 
 ### 对齐与排列
 
-一键对齐节点的边缘或中心；自动排列按节点连接关系横向或纵向整理，间距可调。
+一键对齐节点的边缘或中心；按连接关系横向或纵向流式排列（间距可调），也支持固定首尾的**水平 / 垂直等距分布**（至少 3 个节点）。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/3ALLBUY14/ComfyUI-Majordomo/main/doc/alignment-cn.gif" alt="节点对齐操作演示" width="840">
@@ -97,12 +97,12 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 
 ### 节点配色
 
-选中节点或分组，再点击色块。可直接使用预设调色板，也能自定义颜色、分别设置标题和正文颜色。
+选中节点或分组，再点击色块。内置 **12 套高反差双色预设调色板**（覆盖工作流职能、暗夜霓虹、撞色大师、糖果马卡龙等），也能自定义或解绑分别设置标题与正文颜色。
 
 - **先试色**：快捷颜色弹窗中，悬停色块预览，移开还原，点击才应用。
-- **统一取色**：点击预览块打开毛玻璃取色器，支持 HEX / RGB 切换与屏幕吸管。
+- **统一取色**：点击预览块打开毛玻璃取色器，支持 HEX / RGB 切换、屏幕吸管与节点双色吸取。
 - **复用配色**：右键节点或分组，即可复制、粘贴或重置颜色。
-- **保存常用色**：喜欢的颜色可以保存，也能组合成自己的调色板。
+- **保存与备份**：常用色可存为自定义调色板；调色板下拉菜单底部支持 **JSON 导出 / 导入配置**，换机不丢。
 
 <details>
 <summary><strong>查看演示</strong> · 节点配色</summary>
@@ -138,9 +138,9 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 
 | 工具 | 怎么用 |
 | --- | --- |
-| **快速分组** | 选中节点后点击“创建分组”，自动包好选区；组标题字号也能调整。 |
+| **快速分组与贴合** | 选中节点后点击“创建分组”自动包好选区；组内节点拖乱后，右键分组或在对齐弹窗点“贴合节点”即可重新紧贴边框，组标题字号也能调整。 |
 | **整组暂停 / 跳过** | 点击组标题选中分组，再点“整组静音”或“整组旁路”；再点恢复，钉住的节点会被跳过。 |
-| **顺手小工具** | 标题栏可切换语言、清理显存和内存；面板可拖动、调节透明度，子图内也能继续整理。 |
+| **顺手小工具** | 自动跟随 ComfyUI / 浏览器语言并可手动切换，标题栏支持清理显存和内存；面板可拖动、调节透明度，子图内也能继续整理。 |
 
 组标题提供 **20 / 40 / 60 / 80 / 100** 字号快捷按钮，右键或按 **F2** 可自定义，修改预设不会立即应用。调整字号时标题向上伸缩，组内节点位置保持不变；组标题默认使用白字。
 
@@ -158,7 +158,7 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>U</kbd> | 重做对齐、尺寸或排列操作 |
 | <kbd>Esc</kbd> | 逐层关闭取色器、连线设置浮窗、主面板或快捷对齐弹窗 |
 
-对齐撤销 / 重做快捷键需在主面板打开时使用。**颜色请用配色区的撤销 / 重做按钮**；Ctrl / Cmd + Z 仍用于 ComfyUI 自身的撤销。
+对齐撤销 / 重做快捷键需在主面板打开时使用。**颜色请用配色区的撤销 / 重做按钮**；Ctrl / Cmd + Z 仍用于 ComfyUI 自身的撤销。以上快捷键均可在 ComfyUI 设置（**ComfyUI-Majordomo → Shortcuts**）中自定义修改或留空禁用。
 
 <br>
 
@@ -176,7 +176,7 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 <details>
 <summary>为什么有些按钮点不了？</summary>
 
-大多数对齐、尺寸统一和排列功能需要至少 2 个节点；“各自收紧到最小尺寸”可以用于单个节点。整组静音 / 旁路需要先点击组标题选中分组。
+大多数对齐、尺寸统一和流式排列功能需要至少 2 个节点；“等距分布”需要至少 3 个节点；“各自收紧到最小尺寸”可以用于单个节点。整组静音 / 旁路或贴合节点需要先点击组标题选中分组。
 
 </details>
 
@@ -190,7 +190,7 @@ git clone https://github.com/3ALLBUY14/ComfyUI-Majordomo.git
 <details>
 <summary>颜色和设置会保存吗？</summary>
 
-常用颜色、自定义调色板、连线彩色聚焦偏好、面板位置和透明度保存在当前浏览器 / ComfyUI 设置中。更换浏览器或清除站点数据后需要重新设置。
+常用颜色、自定义调色板、连线彩色聚焦偏好、面板位置和透明度保存在当前浏览器 / ComfyUI 设置中；可在调色板下拉菜单底部一键 **导出 / 导入 JSON 配置**，换浏览器或清缓存也能秒恢复。
 
 节点和分组的配色会随工作流保存，修改后记得保存工作流。
 

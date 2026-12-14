@@ -1,0 +1,78 @@
+name: Publish to Comfy Registry
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  publish-node:
+    name: Validate & Publish to Comfy Registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check registry token & version guard
+        id: preflight
+        env:
+          REGISTRY_ACCESS_TOKEN: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$REGISTRY_ACCESS_TOKEN" ]; then
+            echo "::error::Missing GitHub Secret REGISTRY_ACCESS_TOKEN. Create an API key on https://registry.comfy.org and add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, os, tomllib, urllib.request
+          with open("pyproject.toml", "rb") as f:
+              data = tomllib.load(f)
+          name = data["project"]["name"]
+          ver = data["project"]["version"]
+          skip = False
+          try:
+              with urllib.request.urlopen(f"https://api.comfy.org/nodes/{name}", timeout=15) as r:
+                  info = json.loads(r.read().decode("utf-8"))
+              latest = (info.get("latest_version") or {}).get("version")
+              if latest == ver:
+                  skip = True
+                  print(f"Version {ver} is already published on Comfy Registry; skipping duplicate publish.")
+          except Exception as exc:
+              print(f"Registry preflight lookup skipped ({exc}); proceeding to publish {ver}.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"skip={'true' if skip else 'false'}\n")
+              out.write(f"version={ver}\n")
+          PY
+
+      - name: Setup Node for pre-publish checks
+        if: steps.preflight.outputs.skip != 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Pre-publish syntax & regression gate
+        if: steps.preflight.outputs.skip != 'true'
+        run: |
+          python3 -m compileall -q -x '__pycache__' .
+          node --experimental-vm-modules -e "import fs from 'node:fs'; import vm from 'node:vm'; for (const f of fs.readdirSync('js').filter(x => x.endsWith('.js'))) { new vm.SourceTextModule(fs.readFileSync('js/' + f, 'utf8'), { identifier: f }); }"
+          node test/shared-check.mjs
+          node test/palette-theme-check.mjs
+          node test/flow-layout-check.mjs
+          node test/snap-check.mjs
+          node test/link-focus-check.mjs
+          node test/color-picker-check.mjs
+          node test/group-font-check.mjs
+
+      - name: Publish Custom Node
+        if: steps.preflight.outputs.skip != 'true'
+        uses: Comfy-Org/publish-node-action@main
+        with:
+          personal_access_token: ${{ secrets.REGISTRY_ACCESS_TOKEN }}

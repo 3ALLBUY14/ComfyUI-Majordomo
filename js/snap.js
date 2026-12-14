@@ -18,19 +18,26 @@
 // =============================================================================
 
 import { app } from "../../scripts/app.js";
+import {
+  HK_UI_SELECTOR as _HK_UI_SELECTOR,
+  detectLocale,
+  isVisibleExternalModalEl as _sharedVisibleModalEl,
+  hasOpenExternalModal as _sharedOpenExternalModal,
+  matchShortcut,
+  createShortcutRecorderSettingType,
+} from "./shared.js";
 
 const SETTING_ENABLED  = "Hk.Snap.Enabled";
 const SETTING_SNAP_DIST = "Hk.Snap.SnapDistance";
+const SETTING_SHORTCUT_SNAP = "Hk.Shortcut.ToggleSnap";
+const DEFAULT_SHORTCUT_SNAP = "Alt+S";
 const BRAND = "#8BC3F3";          // Node Alignment accent color
 const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 7v10"/><path d="M11 7v10"/><path d="M15 7v10"/><path d="M19 7v10"/></svg>`;
 
-// Resolve the active UI language using the same key the Node Alignment panel
-// persists ("hk-lang": "zh" | "en"). Keeps this module self-contained.
+// Resolve the active UI language in sync with the Node Alignment panel
+// ("hk-lang" manual override -> ComfyUI/AGL locale -> browser language).
 function snapLang() {
-  try {
-    if (localStorage.getItem("hk-lang") === "zh") return "zh";
-  } catch {}
-  return "en";
+  return detectLocale({ app });
 }
 
 const state = {
@@ -471,11 +478,6 @@ function endGesture() {
 
 // ── Pointer handlers ─────────────────────────────────────────────────────────
 
-const _HK_UI_SELECTOR =
-  '.hk-wrapper, .hk-panel, .hk-floating-btn, .hk-quick-color-popup, ' +
-  '.hk-align-popup, .hk-float-hint, .hk-align-btn-hint, .hk-dblclose-hint, ' +
-  '.hk-sv-picker, .hk-cp-pop, .hk-lf-popover, .hk-lf-badge, .hk-lf-toast, ' +
-  '.hk-mini-dialog, .hk-custom-toolbar';
 const _MODAL_SELECTOR =
   'dialog, [role="dialog"], [aria-modal="true"], ' +
   '.comfy-modal, .p-dialog, .p-dialog-mask, .p-drawer, .p-popover, .p-overlaypanel, ' +
@@ -504,29 +506,11 @@ function eventPathElements(e, pointEl) {
 }
 
 function isVisibleExternalModalEl(m) {
-  if (!m || m.closest?.(_HK_UI_SELECTOR)) return false;
-  if (m.hidden || m.getAttribute?.('aria-hidden') === 'true') return false;
-  if (m.style?.display === 'none' || m.style?.visibility === 'hidden') return false;
-  if (typeof window.getComputedStyle === 'function') {
-    const cs = window.getComputedStyle(m);
-    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
-  }
-  if (typeof m.getBoundingClientRect === 'function') {
-    const r = m.getBoundingClientRect();
-    if (r && r.width === 0 && r.height === 0) return false;
-  }
-  return true;
+  return _sharedVisibleModalEl(m, { ownSel: _HK_UI_SELECTOR });
 }
 
 function hasOpenExternalModal(target) {
-  if (target?.closest?.(_HK_UI_SELECTOR)) return false;
-  const hit = target?.closest?.(_MODAL_SELECTOR);
-  if (hit && isVisibleExternalModalEl(hit)) return true;
-  const list = document.querySelectorAll?.('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask');
-  if (list) {
-    for (const m of list) if (isVisibleExternalModalEl(m)) return true;
-  }
-  return false;
+  return _sharedOpenExternalModal(target, { ownSel: _HK_UI_SELECTOR, targetModalSel: _MODAL_SELECTOR });
 }
 
 function hasBlockingStartTarget(els, c) {
@@ -1028,12 +1012,14 @@ function mountToolbarButton() {
   const btnTitle = () => snapLang() === "zh"
     ? "节点对齐拖拽吸附开关（Alt+S，按住 Shift 可临时绕过）"
     : "Toggle Node Alignment drag snap (Alt+S, hold Shift to bypass)";
-  btn.title = btnTitle();
-  btn.setAttribute("aria-label", btnTitle());
-  // Tooltip text is captured at mount; refresh lazily so a language toggle
-  // in the Node Alignment panel (persisted to "hk-lang") is picked up
-  // without a page reload.
-  btn.addEventListener("mouseenter", () => { btn.title = btnTitle(); btn.setAttribute("aria-label", btnTitle()); });
+  const syncBtnTitle = () => {
+    const t = btnTitle();
+    btn.title = t;
+    btn.setAttribute("aria-label", t);
+  };
+  syncBtnTitle();
+  btn.addEventListener("mouseenter", syncBtnTitle);
+  window.addEventListener?.("hk-lang-change", syncBtnTitle);
   btn.innerHTML = `<span class="hk-snap-icon">${ICON_SVG}</span>`;
   btn.addEventListener("click", toggleEnabled);
   actions.prepend(btn);
@@ -1057,11 +1043,19 @@ function toggleEnabled() {
 }
 // forward declaration so window.HkSnap above sees the real function
 
-// ── Keyboard shortcut: Alt+S ─────────────────────────────────────────────────
+// ── Keyboard shortcut: configurable (default Alt+S) ─────────────────────────
+
+function getSnapShortcut() {
+  try {
+    const v = app.ui?.settings?.getSettingValue?.(SETTING_SHORTCUT_SNAP);
+    if (typeof v === "string") return v;
+  } catch {}
+  return DEFAULT_SHORTCUT_SNAP;
+}
 
 document.addEventListener("keydown", (e) => {
   if (e.repeat) return;
-  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "s" || e.key === "S")) {
+  if (matchShortcut(e, getSnapShortcut(), DEFAULT_SHORTCUT_SNAP)) {
     const el = e.target;
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
     if (hasOpenExternalModal(el)) return;
@@ -1092,6 +1086,14 @@ app.registerExtension({
         const n = Number(v);
         if (Number.isFinite(n) && n >= 4 && n <= 16) state.snapDistPx = n;
       },
+    },
+    {
+      id: SETTING_SHORTCUT_SNAP,
+      name: "Toggle Drag-to-Snap Shortcut / 拖拽吸附快捷键",
+      category: ["ComfyUI-Majordomo", "Shortcuts", "ToggleSnap"],
+      tooltip: "Click then press keys to rebind (Esc cancels, Backspace disables).",
+      type: createShortcutRecorderSettingType(DEFAULT_SHORTCUT_SNAP),
+      defaultValue: DEFAULT_SHORTCUT_SNAP,
     },
   ],
   setup() {

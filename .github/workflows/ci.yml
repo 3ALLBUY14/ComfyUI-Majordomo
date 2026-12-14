@@ -33,6 +33,8 @@ jobs:
       - name: 模块语法与回归自检
         run: |
           node --experimental-vm-modules -e "import fs from 'node:fs'; import vm from 'node:vm'; for (const f of fs.readdirSync('js').filter(x => x.endsWith('.js'))) { new vm.SourceTextModule(fs.readFileSync('js/' + f, 'utf8'), { identifier: f }); }"
+          node test/shared-check.mjs
+          node test/palette-theme-check.mjs
           node test/flow-layout-check.mjs
           node test/snap-check.mjs
           node test/link-focus-check.mjs

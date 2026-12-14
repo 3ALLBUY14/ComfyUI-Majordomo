@@ -7,6 +7,8 @@
 // with one cohesive UI matching .hk-panel's frosted dark glass and slider feel.
 // =============================================================================
 
+import { detectLocale, hasOpenExternalModal } from "./shared.js";
+
 const BRAND = "#8BC3F3";
 
 const EYEDROPPER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>`;
@@ -99,10 +101,7 @@ function hexToHsv(hex) {
 // ── UI styles (matches .hk-panel glass, recessed trays & glowing thumb) ──────
 
 function cpLang() {
-  try {
-    if (localStorage.getItem("hk-lang") === "zh") return "zh";
-  } catch {}
-  return "en";
+  return detectLocale();
 }
 
 function readPanelOpacity() {
@@ -129,11 +128,12 @@ function injectPickerCSS() {
       z-index: 100020;
       width: 238px;
       padding: 10px;
-      border-radius: var(--hk-radius-xl, 12px);
+      border-radius: var(--hk-radius-xl, 14px);
       background: rgba(20, 22, 28, var(--hk-cp-opacity));
-      border: 1px solid rgba(139, 195, 243, 0.36);
+      border: 1px solid rgba(139, 195, 243, 0.34);
       box-shadow:
         0 18px 44px rgba(0, 0, 0, 0.62),
+        0 0 20px rgba(139, 195, 243, 0.08),
         0 0 0 1px rgba(255, 255, 255, 0.04) inset,
         0 1px 0 rgba(255, 255, 255, 0.08) inset;
       backdrop-filter: blur(22px) saturate(1.25);
@@ -142,6 +142,22 @@ function injectPickerCSS() {
       font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
       user-select: none;
       box-sizing: border-box;
+      overflow: hidden;
+      animation: hk-cp-enter 0.18s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+    }
+    @keyframes hk-cp-enter {
+      0% { opacity: 0; transform: translateY(4px) scale(0.96); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .hk-cp-pop::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent 0%, rgba(139, 195, 243, 0.28) 20%, rgba(139, 195, 243, 0.62) 50%, rgba(139, 195, 243, 0.28) 80%, transparent 100%);
+      pointer-events: none;
     }
     .hk-cp-sv-wrap {
       position: relative;
@@ -329,6 +345,9 @@ function injectPickerCSS() {
       flex-shrink: 0;
       transition: all 0.15s ease;
     }
+    .hk-cp-mode::after {
+      content: attr(data-mode-label);
+    }
     .hk-cp-mode:hover {
       background: rgba(139, 195, 243, 0.28);
       border-color: rgba(139, 195, 243, 0.55);
@@ -409,7 +428,9 @@ function openPicker({ anchorEl, color, onChange, onCommit, onCancel, onClose } =
   let curV = hsv.v;
 
   const pop = document.createElement("div");
-  pop.className = "hk-cp-pop";
+  pop.className = "hk-cp-pop notranslate";
+  pop.translate = false;
+  pop.setAttribute?.("translate", "no");
   pop.style.setProperty("--hk-cp-opacity", String(readPanelOpacity()));
 
   // Top: 2D SV Canvas
@@ -428,8 +449,9 @@ function openPicker({ anchorEl, color, onChange, onCommit, onCancel, onClose } =
   const mid = document.createElement("div");
   mid.className = "hk-cp-mid";
 
+  let eyeBtn = null;
   if (typeof window.EyeDropper === "function") {
-    const eyeBtn = document.createElement("button");
+    eyeBtn = document.createElement("button");
     eyeBtn.type = "button";
     eyeBtn.className = "hk-cp-eye";
     eyeBtn.innerHTML = EYEDROPPER_SVG;
@@ -512,7 +534,10 @@ function openPicker({ anchorEl, color, onChange, onCommit, onCancel, onClose } =
     inputsWrap.innerHTML = "";
     const curHex = hsvToHex(curH, curS, curV);
     const { r, g, b } = hsvToRgb(curH, curS, curV);
-    modeBtn.textContent = _inputMode === "hex" ? "HEX" : "RGB";
+    const modeLbl = _inputMode === "hex" ? "HEX" : "RGB";
+    modeBtn.textContent = "";
+    modeBtn.setAttribute?.("data-mode-label", modeLbl);
+    modeBtn.setAttribute?.("aria-label", modeLbl);
     modeBtn.title = cpLang() === "zh" ? "切换 HEX / RGB" : "Switch HEX / RGB";
 
     if (_inputMode === "hex") {
@@ -678,32 +703,9 @@ function openPicker({ anchorEl, color, onChange, onCommit, onCancel, onClose } =
     if (anchorEl && anchorEl.contains && anchorEl.contains(e.target)) return;
     closePicker();
   };
-  const isVisibleOtherModal = (m) => {
-    if (!m || pop.contains(m) || m.closest?.('.hk-wrapper, .hk-panel, .hk-lf-popover, .hk-cp-pop, .hk-mini-dialog')) return false;
-    if (m.hidden || m.getAttribute?.("aria-hidden") === "true") return false;
-    if (m.style?.display === "none" || m.style?.visibility === "hidden") return false;
-    if (typeof window.getComputedStyle === "function") {
-      const cs = window.getComputedStyle(m);
-      if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
-    }
-    if (typeof m.getBoundingClientRect === "function") {
-      const r = m.getBoundingClientRect();
-      if (r && r.width === 0 && r.height === 0) return false;
-    }
-    return true;
-  };
   const onKeydown = (e) => {
     if (e.key === "Escape") {
-      const t = e.target;
-      let inOtherModal = false;
-      if (!t || !pop.contains(t)) {
-        const hit = t?.closest?.('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask');
-        if (hit && isVisibleOtherModal(hit)) inOtherModal = true;
-        else {
-          const list = document.querySelectorAll?.('dialog[open], [role="dialog"], [aria-modal="true"], .comfy-modal, .p-dialog, .p-dialog-mask');
-          if (list) for (const m of list) if (isVisibleOtherModal(m)) { inOtherModal = true; break; }
-        }
-      }
+      const inOtherModal = hasOpenExternalModal(e.target, { excludeEl: pop });
       closePicker();
       if (!inOtherModal) {
         e.preventDefault();
@@ -712,8 +714,13 @@ function openPicker({ anchorEl, color, onChange, onCommit, onCancel, onClose } =
     }
   };
 
+  const refreshLang = () => {
+    const zh = cpLang() === "zh";
+    if (eyeBtn) eyeBtn.title = zh ? "屏幕吸管取色" : "Eyedropper";
+    modeBtn.title = zh ? "切换 HEX / RGB" : "Switch HEX / RGB";
+  };
   document.body.appendChild(pop);
-  _active = { el: pop, anchorEl, hasPendingPreview: false, onOutside, onKeydown, onCancel, onClose };
+  _active = { el: pop, anchorEl, hasPendingPreview: false, onOutside, onKeydown, onCancel, onClose, refreshLang };
   renderInputs();
   drawSv();
   dot.style.background = initHex;
@@ -727,6 +734,10 @@ function openPicker({ anchorEl, color, onChange, onCommit, onCancel, onClose } =
     }
   }, 0);
 }
+
+window.addEventListener?.("hk-lang-change", () => {
+  if (_active && typeof _active.refreshLang === "function") _active.refreshLang();
+});
 
 window.HkColorPicker = {
   open: openPicker,
